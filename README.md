@@ -12,7 +12,7 @@
 
 لسه ناقص:
 - ربط حائط استبيانات CPX بعد موافقة الحساب، وتأكيد الـpostback بمفتاح الشبكة.
-- كود إرسال الإيميل (Resend) بعد توثيق دومين mintkash.com.
+- إرسال الإيميل شغال دلوقتي من `contact@yallarussi.com` (دومين موثّق في Resend). لما `mintkash.com` يتوثّق في Resend نغيّر `EMAIL_FROM` لبريد عليه.
 - Cloudflare Turnstile على التسجيل.
 - ربط الدومين mintkash.com بالـPages.
 
@@ -45,7 +45,7 @@ wrangler pages dev . --d1=DB=mintkash-db
 |---|---|---|
 | `PAYOUTS_OPEN` | نص | `0` مقفول (الافتراضي)، `1` مفتوح |
 | `DEV_SHOW_CODE` | نص | `1` يظهر كود الدخول على الشاشة (للتطوير فقط) |
-| `EMAIL_FROM` | نص | المُرسل في Resend، مثال `MintKash <no-reply@mintkash.com>` |
+| `EMAIL_FROM` | نص | المُرسل في Resend (دلوقتي `MintKash <contact@yallarussi.com>`) |
 | `SESSION_SECRET` | سر | توقيع كوكي الجلسة |
 | `ADMIN_TOKEN` | سر | دخول لوحة الإدارة `/admin?token=...` |
 | `RESEND_API_KEY` | سر | إرسال أكواد الدخول |
@@ -57,7 +57,7 @@ wrangler pages dev . --d1=DB=mintkash-db
 ## المسارات
 
 - `GET /` صفحة الهبوط
-- `GET /signup` تسجيل/دخول
+- `GET /signup` أول شاشة للمستخدم الجديد: وعد + عينة سؤال + زرار واحد «ابدأ أول استطلاع»
 - `GET /app` الحساب والرصيد وطلب السحب
 - `POST /api/signup` · `POST /api/verify` · `POST /api/logout` · `POST /api/withdraw`
 - `POST /api/cpx/postback` استقبال مكافأة من CPX (بتوقيع)

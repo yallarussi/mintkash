@@ -107,8 +107,17 @@ async function ensureSchema(db) {
     "CREATE TABLE IF NOT EXISTS withdrawals(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, amount INTEGER NOT NULL, method TEXT NOT NULL, wallet TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', note TEXT, created_at TEXT NOT NULL, decided_at TEXT, paid_ref TEXT)",
     "CREATE INDEX IF NOT EXISTS withdrawals_status ON withdrawals(status)",
     "CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, name TEXT NOT NULL, meta TEXT, created_at TEXT NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS daily_claims(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, claim_day TEXT NOT NULL, amount INTEGER NOT NULL, created_at TEXT NOT NULL, UNIQUE(user_id, claim_day))",
+    "CREATE TABLE IF NOT EXISTS offers(id INTEGER PRIMARY KEY AUTOINCREMENT, provider TEXT NOT NULL, kind TEXT NOT NULL, title TEXT NOT NULL, minutes INTEGER NOT NULL DEFAULT 5, reward INTEGER NOT NULL, active INTEGER NOT NULL DEFAULT 1, url TEXT, created_at TEXT NOT NULL)",
   ];
   await db.batch(stmts.map((q) => db.prepare(q)));
+  // lightweight migrations: add columns if the table predates them
+  for (const sql of [
+    "ALTER TABLE users ADD COLUMN referred_by INTEGER",
+    "ALTER TABLE users ADD COLUMN ref_code TEXT",
+  ]) {
+    try { await db.prepare(sql).run(); } catch (_) { /* already exists */ }
+  }
 }
 
 async function logEvent(env, userId, name, meta) {
@@ -183,6 +192,21 @@ const shell = (title, body, extraHead = "") => `<!DOCTYPE html>
   .pill{display:inline-block;font-size:12.5px;font-weight:800;padding:4px 10px;border-radius:999px;background:var(--wash);color:var(--mint-deep)}
   .err{background:#FDECEC;border:1px solid #F5C6C6;color:#8A2020;border-radius:12px;padding:10px 14px;font-size:14px;margin-top:14px}
   a{color:var(--mint-deep)}
+  .nav{display:flex;gap:8px;margin-bottom:16px}
+  .nav a{flex:1;text-align:center;padding:10px;border-radius:12px;background:#fff;border:1px solid var(--line);font-weight:800;font-size:14px;color:var(--muted);text-decoration:none}
+  .nav a.on{background:var(--wash);color:var(--mint-deep);border-color:#CFEEDF}
+  .chips{display:flex;gap:8px;margin-bottom:14px}
+  .chip{padding:8px 14px;border-radius:999px;background:#fff;border:1px solid var(--line);font-size:13.5px;font-weight:700;color:var(--muted);text-decoration:none}
+  .chip.on{background:var(--ink);color:#fff;border-color:var(--ink)}
+  .list{display:grid;gap:10px}
+  .offer{display:flex;align-items:center;justify-content:space-between;gap:12px;background:#fff;border:1px solid var(--line);border-radius:16px;padding:14px 16px;text-decoration:none;color:inherit}
+  .offer-title{font-weight:800;font-size:15px}
+  .offer-meta{font-size:12.5px;color:var(--muted);margin-top:3px}
+  .offer-reward{font-weight:800;font-size:17px;color:var(--mint-deep);white-space:nowrap}
+  .offer-reward span{font-size:13px;color:var(--muted);margin-inline-start:4px}
+  .demo{font-size:10.5px;font-weight:800;background:#FFF4D6;color:#8A6A12;padding:2px 7px;border-radius:999px;vertical-align:middle}
+  .req{padding-inline-start:20px;font-size:14px;color:#22352F}
+  .req li{margin-bottom:6px}
 </style></head>
 <body><div class="wrap">
 <div class="brand"><span class="mark">M</span> MintKash</div>
@@ -191,10 +215,23 @@ ${body}
 
 function signupPage(msg = "") {
   return shell("تسجيل الدخول · MintKash", `
-  <div class="hint"><b>قبل ما تسجّل:</b> السحوبات بتفتح بعد أول تحصيل من شبكة الاستبيانات، متوقع نهاية يناير 2027. قبل كده بتجمع رصيدك وبتشوفه في حسابك، ومفيش أي فلوس بتدفعها إنت في أي خطوة.</div>
+  <h1 style="font-size:26px;line-height:1.5;letter-spacing:-.4px;margin-bottom:8px">جاوب أسئلة من موبايلك، وحوّل نقاطك لجنيهات على فودافون كاش</h1>
+  <p class="muted" style="margin-bottom:18px">الاستبيان بياخد حوالي ١٠ دقايق، والنقاط بتتجمع في حسابك وتتحول لجنيهات.</p>
+
+  <div class="card" style="margin-bottom:16px">
+    <span class="pill">عينة من الأسئلة</span>
+    <p style="font-weight:800;margin:10px 0 12px">بتشتري أونلاين كام مرة في الشهر؟</p>
+    <div class="chips" style="flex-wrap:wrap">
+      <span class="chip">مفيش خالص</span>
+      <span class="chip">١–٣ مرات</span>
+      <span class="chip">أكتر من ٣</span>
+    </div>
+    <p class="muted">كل سؤال بتجاوبه بيضيف نقاط لحسابك.</p>
+  </div>
+
   <div class="card">
-    <h2 style="font-size:20px;margin-bottom:6px">سجّل أو ادخل</h2>
-    <p class="muted">بنبعتلك كود على الإيميل، مفيش باسورد تتنساه.</p>
+    <h2 style="font-size:20px;margin-bottom:6px">ابدأ أول استطلاع</h2>
+    <p class="muted">سجّل بالإيميل ورقم الموبايل، وهنبعتلك كود تأكيد. مفيش باسورد تتنساه.</p>
     ${msg ? `<div class="err">${msg}</div>` : ""}
     <form method="post" action="/api/signup">
       <label>الإيميل</label>
@@ -202,9 +239,10 @@ function signupPage(msg = "") {
       <label>رقم الموبايل (مصري)</label>
       <input name="phone" type="tel" required placeholder="01xxxxxxxxx" pattern="01[0-9]{9}">
       <div id="ts" style="margin-top:14px"></div>
-      <button type="submit">ابعتلي كود</button>
+      <button type="submit">ابدأ أول استطلاع</button>
     </form>
   </div>
+  <div class="hint" style="margin-top:16px"><b>قبل ما تسجّل:</b> السحوبات بتفتح بعد أول تحصيل من شبكة الاستبيانات، متوقع نهاية يناير 2027. قبل كده بتجمع رصيدك وبتشوفه في حسابك، ومفيش أي فلوس بتدفعها إنت في أي خطوة.</div>
   <p class="muted" style="margin-top:16px">بالتسجيل إنت موافق على <a href="/terms">الشروط</a> و<a href="/privacy">الخصوصية</a>.</p>
   `);
 }
@@ -229,6 +267,7 @@ function dashboardPage(u, stats, withdrawals) {
   const remaining = Math.max(0, MIN_WITHDRAW_PIASTERS - balance);
   const payoutsOpen = stats.payoutsOpen;
   return shell("حسابي · MintKash", `
+  <div class="nav"><a class="on" href="/app">الحساب</a><a href="/balance">الرصيد</a><a href="/discover">اكتشف</a><a href="/daily">اليومي</a></div>
   <div class="card" style="margin-bottom:16px">
     <div class="muted">رصيدك</div>
     <div class="balance">${egp(balance)} <span style="font-size:18px;color:var(--muted)">جنيه</span></div>
@@ -266,6 +305,31 @@ function dashboardPage(u, stats, withdrawals) {
     ${withdrawals.map((w) => `<div class="row"><span>${egp(w.amount)} جنيه · ${arDate(w.created_at)}</span>
       <span class="pill">${w.status === "pending" ? "قيد المراجعة" : w.status === "paid" ? "تم الدفع" : w.status === "rejected" ? "مرفوض" : w.status}</span></div>`).join("")}
   </div>` : ""}
+
+
+  ${env.MONETAG_ZONE_ID ? `<div id="mk-ad-note" class="muted" style="margin-top:14px;font-size:12px">الإعلانات اللي بتشوفها هنا بتساعدنا نغطي مصاريف الدفع. مفيش نقاط مقابل الإعلانات.</div>
+  <script>
+  (function(){
+    var zone = ${JSON.stringify(env.MONETAG_ZONE_ID)};
+    var loaded = false;
+    function loadAd(){
+      if (loaded) return; loaded = true;
+      var s = document.createElement('script');
+      s.src = 'https://libtl.com/sdk.js';
+      s.dataset.zone = zone;
+      s.dataset.sdk = 'show_' + zone;
+      s.async = true;
+      document.body.appendChild(s);
+    }
+    var t = null;
+    function onFirst(){
+      ['pointerdown','keydown','scroll','touchstart'].forEach(function(e){ window.removeEventListener(e, onFirst); });
+      if (t) clearTimeout(t);
+      t = setTimeout(loadAd, 2500); // بعد أول تفاعل + ثانيتين هدوء
+    }
+    ['pointerdown','keydown','scroll','touchstart'].forEach(function(e){ window.addEventListener(e, onFirst, { once:true, passive:true }); });
+  })();
+  </script>` : ""}
 
   <form method="post" action="/api/logout" style="margin-top:18px">
     <button style="background:#fff;color:var(--muted);border:1px solid var(--line)">خروج</button>
@@ -317,7 +381,9 @@ async function handleSignup(env, request) {
   const sent = await sendCodeEmail(env, email, code);
   await logEvent(env, userId, "code_sent", sent);
 
-  if (!sent.sent && env.DEV_SHOW_CODE === "1") return html(verifyPage(email, code), 200);
+  const host = new URL(request.url).hostname;
+  const isLocal = host === "localhost" || host === "127.0.0.1";
+  if (!sent.sent && env.DEV_SHOW_CODE === "1" && isLocal) return html(verifyPage(email, code), 200);
   if (!sent.sent) return html(signupPage("مش قادرين نبعت الإيميل دلوقتي. جرّب بعد شوية."), 503);
   return html(verifyPage(email), 200);
 }
@@ -476,6 +542,177 @@ async function handleAdmin(env, request, url) {
     </div>${list}`));
 }
 
+
+// ---------------------------------------------------------------- offers
+const DEMO_OFFERS = [
+  { id: 1, provider: "cpx", kind: "survey", title: "استبيان عن العادات الشرائية", minutes: 6, reward: 1200, demo: true },
+  { id: 2, provider: "cpx", kind: "survey", title: "رأيك في خدمات المحمول", minutes: 9, reward: 1850, demo: true },
+  { id: 3, provider: "offerwall", kind: "offer", title: "جرّب تطبيق ووصّل للمستوى 3", minutes: 20, reward: 4000, demo: true },
+  { id: 4, provider: "offerwall", kind: "offer", title: "سجّل في خدمة توصيل", minutes: 4, reward: 900, demo: true },
+];
+
+async function loadOffers(env, filter) {
+  await ensureSchema(env.DB);
+  let rows = [];
+  try {
+    const q = await env.DB.prepare("SELECT * FROM offers WHERE active=1 ORDER BY reward DESC LIMIT 50").all();
+    rows = q.results || [];
+  } catch (_) { rows = []; }
+  if (rows.length === 0 && env.DEMO_OFFERS === "1") rows = DEMO_OFFERS;
+  if (filter === "quick") rows = rows.filter((o) => Number(o.minutes) <= 5);
+  if (filter === "top") rows = [...rows].sort((a, b) => b.reward - a.reward);
+  return rows;
+}
+
+const KIND_LABEL = { survey: "استبيان", offer: "عرض", game: "لعبة" };
+const PROVIDER_LABEL = { cpx: "CPX", offerwall: "شبكة عروض", demo: "نموذج" };
+
+function offerCard(o) {
+  return `<a class="offer" href="/offer/${o.id}">
+    <div class="offer-main">
+      <div class="offer-title">${o.title}${o.demo ? ' <span class="demo">نموذج</span>' : ""}</div>
+      <div class="offer-meta">${KIND_LABEL[o.kind] || o.kind} · ${o.minutes} دقايق · ${PROVIDER_LABEL[o.provider] || o.provider}</div>
+    </div>
+    <div class="offer-reward">${egp(o.reward)}<span>جنيه</span></div>
+  </a>`;
+}
+
+function discoverPage(filter, offers) {
+  const chip = (key, label) => `<a class="chip ${filter === key ? "on" : ""}" href="/discover?f=${key}">${label}</a>`;
+  return shell("اكتشف · MintKash", `
+  <div class="nav"><a href="/app">الحساب</a><a class="on" href="/discover">اكتشف</a></div>
+  <div class="chips">${chip("all", "الكل")}${chip("quick", "سريع")}${chip("top", "أعلى دفع")}</div>
+  ${offers.length ? `<div class="list">${offers.map(offerCard).join("")}</div>`
+    : `<div class="card" style="text-align:center"><p style="font-weight:800;margin-bottom:6px">مفيش عروض متاحة دلوقتي</p>
+       <p class="muted">بنضيف عروض جديدة كل يوم. ارجع بكرة أو ابدأ من صفحة الحساب.</p></div>`}
+  <p class="muted" style="margin-top:18px;font-size:14px;line-height:1.9">المكافأة اللي بتشوفها هي اللي بتتضاف لرصيدك. السحوبات لسه مقفولة وبتفتح بعد أول تحصيل من الشبكة.</p>`);
+}
+
+function offerPage(o) {
+  if (!o) return shell("العرض · MintKash", `<div class="card">العرض مش موجود.</div>`);
+  return shell("العرض · MintKash", `
+  <div class="nav"><a href="/discover">اكتشف</a><a class="on" href="#">تفاصيل العرض</a></div>
+  <div class="card">
+    <div class="offer-title" style="font-size:19px">${o.title}${o.demo ? ' <span class="demo">نموذج</span>' : ""}</div>
+    <div class="offer-meta" style="margin-top:6px">${KIND_LABEL[o.kind] || o.kind} · ${o.minutes} دقايق · ${PROVIDER_LABEL[o.provider] || o.provider}</div>
+    <div class="balance" style="margin-top:14px">${egp(o.reward)}</div>
+    <div class="muted" style="font-size:15px;margin-top:2px">جنيه مصري</div>
+    <h3 style="font-size:15px;margin:18px 0 6px">إيه المطلوب منك</h3>
+    <ul class="req">
+      <li>تكمّل لحد آخر سؤال من غير ما تسرع، الإجابات المتضاربة بترفض.</li>
+      <li>تستخدم بياناتك الحقيقية، مفيش حسابات مكررة.</li>
+      <li>تخلّي الصفحة مفتوحة لحد ما تشوف رسالة الإكمال.</li>
+    </ul>
+    <div class="hint" style="margin-top:16px">المكافأة بتتحسب لما الشبكة تأكد الإكمال، وده بياخد من دقيقة لعشر دقايق عادةً.</div>
+    <button disabled style="margin-top:16px">العروض بتفتح قريب</button>
+    <p class="muted" style="margin-top:8px;font-size:12.5px">حائط الاستبيانات لسه مش متوصل. أول ما يتفتح، الزرار ده هيشتغل.</p>
+  </div>`);
+}
+
+
+// ---------------------------------------------------------------- screens 3-5
+const DAILY_BONUS = 10; // 0.10 EGP
+const REFERRAL_PCT = 5;
+
+function dayKey(d = new Date()) { return d.toISOString().slice(0, 10); }
+
+async function balanceData(env, userId) {
+  const bal = await env.DB.prepare("SELECT COALESCE(SUM(delta),0) AS b FROM ledger WHERE user_id=?").bind(userId).first();
+  const pend = await env.DB.prepare("SELECT COALESCE(SUM(amount),0) AS p FROM withdrawals WHERE user_id=? AND status IN ('pending','approved')").bind(userId).first();
+  const paid = await env.DB.prepare("SELECT COALESCE(SUM(amount),0) AS p FROM withdrawals WHERE user_id=? AND status='paid'").bind(userId).first();
+  const moves = await env.DB.prepare("SELECT delta,kind,created_at FROM ledger WHERE user_id=? ORDER BY id DESC LIMIT 12").bind(userId).all();
+  const total = bal.b || 0;
+  const pending = pend.p || 0;
+  return { total, pending, paid: paid.p || 0, available: Math.max(0, total - pending), moves: moves.results || [] };
+}
+
+function balancePage(b) {
+  return shell("الرصيد · MintKash", `
+  <div class="nav"><a href="/app">الحساب</a><a class="on" href="/balance">الرصيد</a><a href="/discover">اكتشف</a><a href="/daily">اليومي</a></div>
+  <div class="card">
+    <div class="muted">متاح للسحب</div>
+    <div class="balance">${egp(b.available)}</div>
+    <div class="muted" style="font-size:15px">جنيه</div>
+    <div class="row" style="margin-top:14px"><span>رصيد معلّق (طلب سحب قيد المراجعة)</span><b>${egp(b.pending)} جنيه</b></div>
+    <div class="row"><span>اتدفع لك قبل كده</span><b>${egp(b.paid)} جنيه</b></div>
+    <div class="row"><span>إجمالي رصيدك</span><b>${egp(b.total)} جنيه</b></div>
+  </div>
+  <div class="card" style="margin-top:14px">
+    <h3 style="font-size:15px;margin-bottom:8px">آخر الحركات</h3>
+    ${b.moves.length ? b.moves.map((m) => `<div class="row"><span>${m.kind === "survey" ? "استبيان مكتمل" : m.kind === "daily" ? "مكافأة يومية" : m.kind}</span>
+      <b style="color:${m.delta >= 0 ? "var(--mint-deep)" : "#B23A3A"}">${m.delta >= 0 ? "+" : ""}${egp(m.delta)}</b></div>`).join("")
+      : `<p class="muted">مفيش حركات لسه.</p>`}
+  </div>
+  <div class="hint" style="margin-top:14px">السحوبات بتفتح بعد أول تحصيل من شبكة الاستبيانات، متوقع نهاية يناير 2027. رصيدك محفوظ.</div>`);
+}
+
+async function dailyData(env, userId) {
+  const today = dayKey();
+  const row = await env.DB.prepare("SELECT * FROM daily_claims WHERE user_id=? AND claim_day=?").bind(userId, today).first();
+  const streakRows = await env.DB.prepare("SELECT claim_day FROM daily_claims WHERE user_id=? ORDER BY claim_day DESC LIMIT 30").bind(userId).all();
+  let streak = 0;
+  const days = new Set((streakRows.results || []).map((r) => r.claim_day));
+  for (let i = 0; i < 30; i++) {
+    const d = new Date(Date.now() - i * 86400000).toISOString().slice(0, 10);
+    if (days.has(d)) streak++; else break;
+  }
+  const surveys = await env.DB.prepare("SELECT COUNT(*) AS c FROM surveys WHERE user_id=? AND created_at >= ?").bind(userId, new Date(Date.now() - 86400000).toISOString()).first();
+  return { claimedToday: !!row, streak, surveysToday: surveys.c || 0 };
+}
+
+function dailyPage(d) {
+  const tasks = [
+    { label: "افتح التطبيق النهاردة", done: d.claimedToday },
+    { label: "خلّص استبيان واحد", done: d.surveysToday >= 1 },
+    { label: "خلّص 3 استبيانات", done: d.surveysToday >= 3 },
+  ];
+  return shell("اليومي · MintKash", `
+  <div class="nav"><a href="/app">الحساب</a><a href="/balance">الرصيد</a><a href="/discover">اكتشف</a><a class="on" href="/daily">اليومي</a></div>
+  <div class="card">
+    <div class="muted">ستريكك</div>
+    <div class="balance">${d.streak} <span style="font-size:16px;color:var(--muted)">يوم</span></div>
+    <p class="muted" style="margin-top:6px">كل يوم بتدخل فيه بيكمّل الستريك. لو فوّت يوم، بيرجع من الأول.</p>
+    ${d.claimedToday
+      ? `<div class="hint" style="margin-top:14px">استلمت مكافأة النهاردة. بكرة في مكافأة تانية.</div>`
+      : `<form method="post" action="/api/daily"><button type="submit">استلم مكافأة النهاردة (${egp(DAILY_BONUS)} جنيه)</button></form>`}
+  </div>
+  <div class="card" style="margin-top:14px">
+    <h3 style="font-size:15px;margin-bottom:10px">مهام النهاردة</h3>
+    ${tasks.map((t) => `<div class="row"><span>${t.label}</span><b>${t.done ? "تم ✓" : "لسه"}</b></div>`).join("")}
+  </div>`);
+}
+
+async function meData(env, userId) {
+  const u = await env.DB.prepare("SELECT * FROM users WHERE id=?").bind(userId).first();
+  const c = await env.DB.prepare("SELECT COUNT(*) AS c FROM surveys WHERE user_id=?").bind(userId).first();
+  const refs = await env.DB.prepare("SELECT COUNT(*) AS c FROM users WHERE referred_by=?").bind(userId).first();
+  const surveys = c.c || 0;
+  const level = Math.floor(surveys / 5) + 1;
+  const inLevel = surveys % 5;
+  return { u, surveys, level, inLevel, refs: refs.c || 0, code: u.ref_code || ("MK" + String(userId).padStart(5, "0")) };
+}
+
+function mePage(m) {
+  const pct = Math.round((m.inLevel / 5) * 100);
+  return shell("حسابي · MintKash", `
+  <div class="nav"><a href="/app">الحساب</a><a href="/balance">الرصيد</a><a href="/discover">اكتشف</a><a href="/daily">اليومي</a></div>
+  <div class="card">
+    <div class="muted">المستوى</div>
+    <div class="balance">${m.level}</div>
+    <div style="height:10px;background:#EEF3EF;border-radius:999px;margin:12px 0 6px;overflow:hidden">
+      <div style="height:100%;width:${pct}%;background:linear-gradient(90deg,var(--mint),var(--mint-deep))"></div>
+    </div>
+    <p class="muted">${m.inLevel} من 5 استبيانات للمستوى اللي بعده · إجمالي ${m.surveys} استبيان</p>
+  </div>
+  <div class="card" style="margin-top:14px">
+    <h3 style="font-size:15px;margin-bottom:8px">الإحالة</h3>
+    <p class="muted">كودك: <b dir="ltr">${m.code}</b></p>
+    <p class="muted" style="margin-top:6px">بتاخد ${REFERRAL_PCT}% من أرباح كل صديق بيدخل بكودك، مفيش مكافأة تسجيل.</p>
+    <div class="row" style="margin-top:10px"><span>أصدقاء مسجلين</span><b>${m.refs}</b></div>
+    <p class="muted" style="margin-top:10px;font-size:13px">مشاركة الكود بتفتح أول ما السحوبات تفتح، عشان نضمن إن الأرباح حقيقية.</p>
+  </div>`);
+}
+
 // ---------------------------------------------------------------- router
 export default {
   async fetch(request, env, ctx) {
@@ -517,6 +754,45 @@ async function handle(request, env, ctx) {
     const userId = await readSession(env, request);
     if (!userId) return json({ error: "unauthorized" }, 401);
     return handleWithdraw(env, request, userId);
+  }
+
+  if (path === "/discover") {
+    const userId = await readSession(env, request);
+    if (!userId) return new Response(null, { status: 303, headers: { Location: "/signup" } });
+    const filter = url.searchParams.get("f") || "all";
+    return html(discoverPage(filter, await loadOffers(env, filter)));
+  }
+
+  if (path.startsWith("/offer/")) {
+    const userId = await readSession(env, request);
+    if (!userId) return new Response(null, { status: 303, headers: { Location: "/signup" } });
+    const id = Number(path.split("/")[2]);
+    const all = await loadOffers(env, "all");
+    return html(offerPage(all.find((o) => Number(o.id) === id)));
+  }
+
+  if (path === "/balance" || path === "/daily" || path === "/me") {
+    const userId = await readSession(env, request);
+    if (!userId) return new Response(null, { status: 303, headers: { Location: "/signup" } });
+    await ensureSchema(env.DB);
+    if (path === "/balance") return html(balancePage(await balanceData(env, userId)));
+    if (path === "/daily") return html(dailyPage(await dailyData(env, userId)));
+    return html(mePage(await meData(env, userId)));
+  }
+
+  if (path === "/api/daily" && request.method === "POST") {
+    const userId = await readSession(env, request);
+    if (!userId) return json({ error: "unauthorized" }, 401);
+    await ensureSchema(env.DB);
+    const today = dayKey();
+    const exists = await env.DB.prepare("SELECT id FROM daily_claims WHERE user_id=? AND claim_day=?").bind(userId, today).first();
+    if (!exists) {
+      await env.DB.batch([
+        env.DB.prepare("INSERT INTO daily_claims(user_id,claim_day,amount,created_at) VALUES(?,?,?,?)").bind(userId, today, DAILY_BONUS, nowIso()),
+        env.DB.prepare("INSERT INTO ledger(user_id,delta,kind,ref,created_at) VALUES(?,?,?,?,?)").bind(userId, DAILY_BONUS, "daily", today, nowIso()),
+      ]);
+    }
+    return new Response(null, { status: 303, headers: { Location: "/daily" } });
   }
 
   if (path === "/signup") return html(signupPage());
