@@ -1,0 +1,346 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MintKash · فلوسك بالجنيه</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<meta name="theme-color" content="#0A8A5F">
+<link rel="apple-touch-icon" href="/icons/icon-192.png">
+<script>if('serviceWorker' in navigator){addEventListener('load',()=>navigator.serviceWorker.register('/sw.js'))}</script>
+<meta name="description" content="MintKash: استبيانات قصيرة وألعاب بسيطة، ونقاط تتحول لجنيهات. السحب على فودافون كاش أو إنستاباي أو فوري. من غير PayPal ومن غير بطاقة بنكية.">
+<style>
+  :root{
+    --ink:#0B1F1A;
+    --ink-soft:#2C443E;
+    --muted:#61756F;
+    --mint:#12B981;
+    --mint-deep:#0A8A5F;
+    --mint-wash:#E9F8F1;
+    --cream:#FBF8F1;
+    --line:#E3E8E4;
+    --card:#FFFFFF;
+    --radius:22px;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html{scroll-behavior:smooth}
+  body{
+    font-family:'Cairo','Noto Sans Arabic','Noto Sans Arabic UI',system-ui,-apple-system,'Segoe UI',sans-serif;
+    background:var(--cream);
+    color:var(--ink);
+    line-height:1.75;
+    -webkit-font-smoothing:antialiased;
+  }
+  .wrap{max-width:1080px;margin:0 auto;padding:0 24px}
+  a{color:inherit;text-decoration:none}
+
+  /* ---------- header ---------- */
+  header{padding:22px 0}
+  .bar{display:flex;align-items:center;justify-content:space-between;gap:16px}
+  .brand{display:flex;align-items:center;gap:10px;font-weight:800;font-size:22px;letter-spacing:-.2px}
+  .mark{
+    width:36px;height:36px;border-radius:11px;
+    background:linear-gradient(145deg,var(--mint),var(--mint-deep));
+    display:grid;place-items:center;color:#fff;font-weight:800;font-size:19px;
+    box-shadow:0 6px 16px rgba(10,138,95,.28);
+  }
+  .pill{
+    font-size:13.5px;font-weight:700;color:var(--mint-deep);
+    background:var(--mint-wash);border:1px solid #CFEEDF;
+    padding:7px 14px;border-radius:999px;white-space:nowrap;
+  }
+
+  /* ---------- hero ---------- */
+  .hero{position:relative;padding:44px 0 8px;overflow:hidden}
+  .hero:before{
+    content:"";position:absolute;inset:-160px -10% auto -10%;height:520px;
+    background:radial-gradient(60% 60% at 70% 0%,rgba(18,185,129,.18),transparent 70%);
+    pointer-events:none;
+  }
+  .hero-grid{position:relative;display:grid;grid-template-columns:1.15fr .85fr;gap:44px;align-items:center}
+  h1{
+    font-size:52px;line-height:1.22;font-weight:800;letter-spacing:-1px;
+    margin-bottom:18px;
+  }
+  h1 .hl{color:var(--mint-deep)}
+  .lede{font-size:19px;color:var(--ink-soft);max-width:34ch;margin-bottom:26px}
+  .rails{display:flex;flex-wrap:wrap;gap:10px}
+  .rail{
+    display:inline-flex;align-items:center;gap:8px;
+    background:#fff;border:1px solid var(--line);border-radius:999px;
+    padding:9px 15px;font-size:14.5px;font-weight:700;color:var(--ink-soft);
+    box-shadow:0 2px 6px rgba(11,31,26,.04);
+  }
+  .dot{width:8px;height:8px;border-radius:50%;background:var(--mint)}
+
+  /* ---------- phone / balance card ---------- */
+  .device{
+    position:relative;background:var(--card);border:1px solid var(--line);
+    border-radius:28px;padding:26px 24px;
+    box-shadow:0 24px 60px rgba(11,31,26,.10);
+  }
+  .device:after{
+    content:"";position:absolute;inset:auto -18px -22px auto;
+    width:140px;height:140px;border-radius:50%;
+    background:radial-gradient(circle,rgba(18,185,129,.22),transparent 70%);
+    z-index:-1;
+  }
+  .device-label{font-size:13px;color:var(--muted);font-weight:700;margin-bottom:6px}
+  .balance{font-size:40px;font-weight:800;letter-spacing:-1px;line-height:1.1}
+  .balance small{font-size:17px;font-weight:700;color:var(--muted);margin-inline-start:6px}
+  .device-sub{font-size:13.5px;color:var(--muted);margin-top:6px}
+  .btn{
+    display:block;text-align:center;margin-top:18px;
+    background:linear-gradient(145deg,var(--mint),var(--mint-deep));
+    color:#fff;font-weight:800;font-size:16px;
+    padding:14px;border-radius:14px;
+    box-shadow:0 10px 22px rgba(10,138,95,.26);
+  }
+  .rows{margin-top:18px;border-top:1px dashed var(--line);padding-top:14px;display:grid;gap:9px}
+  .device-note{margin-top:12px;font-size:11.5px;color:#8A9A95;text-align:center}
+  .row{display:flex;justify-content:space-between;font-size:14px;color:var(--ink-soft)}
+  .row b{font-weight:800;color:var(--ink)}
+  .row .up{color:var(--mint-deep)}
+
+  /* ---------- sections ---------- */
+  section{padding:56px 0}
+  .kicker{font-size:13.5px;font-weight:800;color:var(--mint-deep);letter-spacing:.4px;margin-bottom:8px}
+  h2{font-size:32px;font-weight:800;letter-spacing:-.6px;margin-bottom:10px}
+  .sub{color:var(--muted);font-size:16.5px;max-width:52ch;margin-bottom:30px}
+
+  .steps{display:grid;grid-template-columns:repeat(3,1fr);gap:18px}
+  .step{
+    background:var(--card);border:1px solid var(--line);border-radius:var(--radius);
+    padding:24px;position:relative;
+  }
+  .num{
+    width:34px;height:34px;border-radius:10px;background:var(--mint-wash);color:var(--mint-deep);
+    display:grid;place-items:center;font-weight:800;margin-bottom:14px;
+  }
+  .step h3{font-size:18.5px;font-weight:800;margin-bottom:6px}
+  .step p{font-size:15px;color:var(--muted);line-height:1.7}
+
+  .payouts{display:grid;grid-template-columns:repeat(3,1fr);gap:18px}
+  .pay{
+    background:linear-gradient(180deg,#fff,#FDFEFC);
+    border:1px solid var(--line);border-radius:var(--radius);padding:24px;
+  }
+  .pay .icon{
+    width:44px;height:44px;border-radius:13px;background:var(--mint-wash);
+    display:grid;place-items:center;margin-bottom:14px;color:var(--mint-deep);
+  }
+  .pay h3{font-size:18px;font-weight:800;margin-bottom:4px}
+  .pay p{font-size:14.5px;color:var(--muted)}
+  .pay .tag{
+    display:inline-block;margin-top:12px;font-size:12.5px;font-weight:800;
+    color:var(--mint-deep);background:var(--mint-wash);padding:4px 10px;border-radius:999px;
+  }
+
+  .why{display:grid;grid-template-columns:1fr 1fr;gap:18px}
+  .why-card{
+    background:var(--card);border:1px solid var(--line);border-radius:var(--radius);
+    padding:26px;
+  }
+  .why-card h3{font-size:19px;font-weight:800;margin-bottom:8px;display:flex;align-items:center;gap:9px}
+  .why-card p{font-size:15px;color:var(--muted)}
+  .check{
+    width:22px;height:22px;border-radius:50%;background:var(--mint);color:#fff;
+    display:grid;place-items:center;font-size:13px;flex:none;
+  }
+
+  .notice{
+    background:#FFFDF6;border:1px solid #F0E3BE;border-radius:18px;
+    padding:20px 22px;font-size:15px;color:#5A4A1F;line-height:1.8;
+  }
+  .notice b{color:#3D3110}
+  .note{
+    margin-top:26px;background:#fff;border:1px solid var(--line);
+    border-inline-start:4px solid var(--mint);
+    border-radius:16px;padding:18px 20px;font-size:14.5px;color:var(--ink-soft);
+  }
+  .note b{color:var(--ink)}
+
+  /* ---------- cta strip ---------- */
+  .cta{
+    background:linear-gradient(145deg,#0B1F1A,#123A2E);
+    color:#fff;border-radius:26px;padding:38px 34px;
+    display:flex;align-items:center;justify-content:space-between;gap:24px;
+  }
+  .cta h2{color:#fff;margin-bottom:6px;font-size:28px}
+  .cta p{color:#BFD8CF;font-size:15.5px}
+  .cta .soon{
+    background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.22);
+    color:#fff;padding:12px 20px;border-radius:999px;font-weight:800;font-size:15px;white-space:nowrap;
+  }
+
+  footer{padding:34px 0 46px;color:var(--muted);font-size:13.5px}
+  .foot{display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap;
+        border-top:1px solid var(--line);padding-top:22px}
+  .foot .links{display:flex;gap:18px}
+
+  @media (max-width:900px){
+    .hero-grid{grid-template-columns:1fr;gap:30px}
+    h1{font-size:38px}
+    .steps,.payouts,.why{grid-template-columns:1fr}
+    .cta{flex-direction:column;align-items:flex-start}
+    section{padding:40px 0}
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="wrap bar">
+    <div class="brand"><span class="mark">M</span> MintKash</div>
+    <span class="pill">قريبًا</span>
+  </div>
+</header>
+
+<div class="hero">
+  <div class="wrap hero-grid">
+    <div>
+      <h1>فلوسك <span class="hl">بالجنيه</span>، وتوصل فودافون كاش أو إنستاباي أو فوري.</h1>
+      <p class="lede">استبيانات قصيرة وألعاب بسيطة. تجمع نقاط، والنقاط تتحول لجنيهات تسحبها على محفظتك. من غير PayPal، ومن غير بطاقة بنكية.</p>
+      <div class="rails">
+        <span class="rail"><span class="dot"></span> فودافون كاش</span>
+        <span class="rail"><span class="dot"></span> إنستاباي</span>
+        <span class="rail"><span class="dot"></span> كاش من فوري</span>
+      </div>
+    </div>
+
+    <div class="device">
+      <div class="device-label">رصيدك</div>
+      <div class="balance"><span dir="ltr">87.50</span><small>جنيه</small></div>
+      <div class="device-sub">الحد الأدنى للسحب 50 جنيه</div>
+      <div class="btn">اسحب على فودافون كاش</div>
+      <div class="rows">
+        <div class="row"><span>استبيان · 6 دقايق</span><b class="up"><span dir="ltr">+12.00</span></b></div>
+        <div class="row"><span>استبيان · 9 دقايق</span><b class="up"><span dir="ltr">+18.50</span></b></div>
+        <div class="row"><span>لعبة · 10 دقايق</span><b class="up"><span dir="ltr">+4.00</span></b></div>
+      </div>
+      <div class="device-note">شكل توضيحي لواجهة التطبيق، مش رصيد حقيقي</div>
+    </div>
+  </div>
+</div>
+
+<section style="padding-top:0">
+  <div class="wrap">
+    <div class="notice">
+      <b>قبل ما تسجّل، اعرف الحقيقة:</b> السحوبات بتفتح بعد أول تحصيل من شبكة الاستبيانات، ومتوقع نهاية يناير 2027. قبل كده بتجمع رصيدك وبتشوفه في حسابك، ومفيش أي فلوس بتدفعها إحنا في أي خطوة.
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="kicker">إزاي بيشتغل</div>
+    <h2>تلات خطوات، ومفيش تعقيد</h2>
+    <p class="sub">كل حاجة بالعربي، وكل المبالغ بالجنيه من أول يوم.</p>
+    <div class="steps">
+      <div class="step">
+        <div class="num">١</div>
+        <h3>سجّل برقم موبايلك وإيميلك</h3>
+        <p>دقيقة واحدة، وكود على الإيميل يتأكد إنك إنت. من غير بطاقة بنكية ومن غير أي دفع.</p>
+      </div>
+      <div class="step">
+        <div class="num">٢</div>
+        <h3>جاوب أو العب</h3>
+        <p>استبيانات قصيرة من شركات أبحاث، وألعاب بسيطة على الموقع. كل واحدة بتضيف نقاط.</p>
+      </div>
+      <div class="step">
+        <div class="num">٣</div>
+        <h3>اسحب من 50 جنيه</h3>
+        <p>بتختار فودافون كاش أو إنستاباي أو كاش من فوري. السحوبات بتفتح بعد أول تحصيل من شبكة الاستبيانات (متوقع نهاية يناير)، وبعد كده السحب في 48 ساعة.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section style="padding-top:0">
+  <div class="wrap">
+    <div class="kicker">طرق السحب</div>
+    <h2>بنقبض بالطرق اللي بتستخدمها فعلًا</h2>
+    <p class="sub">مفيش PayPal، ومفيش بطاقات هدايا أجنبية. جنيهات على محفظتك أو كاش في إيدك.</p>
+    <div class="payouts">
+      <div class="pay">
+        <div class="icon">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="2" width="12" height="20" rx="3"/><path d="M11 18h2"/></svg>
+        </div>
+        <h3>فودافون كاش</h3>
+        <p>تحويل على رقم محفظتك. أسرع طريقة، وبتوصل في نفس اليوم غالبًا.</p>
+        <span class="tag">من 50 جنيه</span>
+      </div>
+      <div class="pay">
+        <div class="icon">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10h18"/><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M7 15h4"/></svg>
+        </div>
+        <h3>إنستاباي</h3>
+        <p>تحويل بنكي فوري على حسابك لو عندك حساب في بنك.</p>
+        <span class="tag">فوري</span>
+      </div>
+      <div class="pay">
+        <div class="icon">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16v10H4z"/><path d="M8 12h3"/><path d="M16 10v4"/></svg>
+        </div>
+        <h3>كاش من فوري</h3>
+        <p>كود سحب تروح بيه أي فرع فوري وتاخد فلوسك كاش.</p>
+        <span class="tag">من غير حساب بنك</span>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section style="padding-top:0">
+  <div class="wrap">
+    <div class="kicker">ليه MintKash</div>
+    <h2>بنحل المشكلة اللي بتوقف الناس عند السحب</h2>
+    <div class="why">
+      <div class="why-card">
+        <h3><span class="check">✓</span> مفيش PayPal</h3>
+        <p>معظم تطبيقات الاستبيانات بتدفع PayPal أو بطاقات هدايا أجنبية، وده مش متاح لمستخدم في مصر. إحنا بنحوّل جنيهات على محفظتك أو كاش.</p>
+      </div>
+      <div class="why-card">
+        <h3><span class="check">✓</span> بالجنيه مش بنقاط وهمية</h3>
+        <p>بتشوف مكافأة كل استبيان بالجنيه قبل ما تبدأه، ورصيدك بالجنيه. مفيش حسابات غامضة في الآخر.</p>
+      </div>
+      <div class="why-card">
+        <h3><span class="check">✓</span> عربي من الأول</h3>
+        <p>الموقع والتطبيق بالعربي، والمكافآت معروضة بالجنيه. الدعم على واتساب بالعربي كمان.</p>
+      </div>
+      <div class="why-card">
+        <h3><span class="check">✓</span> موعد السحب معروف</h3>
+        <p>مفيش سحب قبل ما الشبكة تدفعلنا، وده مكتوب هنا من الأول. أول تحصيل متوقع نهاية يناير، وبعد كده كل سحب بيتم في 48 ساعة والحد الأدنى 50 جنيه.</p>
+      </div>
+    </div>
+
+    <div class="note">
+      <b>بصراحة:</b> إحنا لسه في البداية. النسخة الأولى بتفتح قريب، والمكافآت بتعتمد على الاستبيانات المتاحة لمصر في وقتها، والسحوبات بتفتح بعد أول تحصيل من الشبكة. مش بنوعد بأرقام، بنوعد إن الفلوس توصل وإنت شايف كل خطوة.
+    </div>
+  </div>
+</section>
+
+<section style="padding-top:0">
+  <div class="wrap">
+    <div class="cta">
+      <div>
+        <h2>مستنيين النسخة الأولى؟</h2>
+        <p>بنجهز النسخة الأولى. هنعلن هنا أول ما تفتح.</p>
+      </div>
+      <span class="soon">قريبًا</span>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap foot">
+    <div>MintKash · mintkash.com</div>
+    <div class="links">
+      <span>الشروط</span>
+      <span>الخصوصية</span>
+      <span>واتساب</span>
+    </div>
+  </div>
+</footer>
+
+</body>
+</html>
