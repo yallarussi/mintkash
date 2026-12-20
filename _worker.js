@@ -150,7 +150,7 @@ function arDate(iso, lang = "ar") {
 // ---------------------------------------------------------------- schema
 // المخطط بيتظبط مرة واحدة لكل isolate، مش ٢٢ استعلام في كل طلب.
 // غيّر SCHEMA_VERSION لما تضيف مايغريشن جديد.
-const SCHEMA_VERSION = 3;
+const SCHEMA_VERSION = 4;
 
 async function ensureSchema(db) {
   if (globalThis.__mkSchemaV === SCHEMA_VERSION) return;
@@ -177,6 +177,12 @@ async function ensureSchema(db) {
     "CREATE INDEX IF NOT EXISTS tr_sessions_user ON tr_sessions(user_id)",
     "CREATE TABLE IF NOT EXISTS referrals(id INTEGER PRIMARY KEY AUTOINCREMENT, referrer_id INTEGER NOT NULL, referee_id INTEGER NOT NULL UNIQUE, created_at TEXT NOT NULL, credited_at TEXT, amount INTEGER NOT NULL DEFAULT 0)",
     "CREATE INDEX IF NOT EXISTS referrals_referrer ON referrals(referrer_id)",
+    // reliability layer (docs/runbook.md): every TheoremReach event received, completions we could not
+    // attribute to a wall session, and every reversal clawback applied.
+    "CREATE TABLE IF NOT EXISTS tr_events(enc_salt TEXT PRIMARY KEY, kind TEXT, user_id INTEGER, payload TEXT, created_at TEXT NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS tr_orphans(id INTEGER PRIMARY KEY AUTOINCREMENT, transaction_id TEXT, reward INTEGER, partner_id TEXT, payload TEXT, created_at TEXT NOT NULL)",
+    "CREATE INDEX IF NOT EXISTS tr_orphans_tx ON tr_orphans(transaction_id)",
+    "CREATE TABLE IF NOT EXISTS reversals(id INTEGER PRIMARY KEY AUTOINCREMENT, provider_tx TEXT UNIQUE, user_id INTEGER, amount INTEGER, clawed INTEGER, shortfall INTEGER, created_at TEXT NOT NULL)",
   ];
   await db.batch(stmts.map((q) => db.prepare(q)));
   // lightweight migrations: add columns if the table predates them
@@ -1119,6 +1125,9 @@ async function handleSignup(env, request, lang = "ar") {
   const tsToken = String(form.get("cf-turnstile-response") || "");
 
   await ensureSchema(env.DB);
+  // Caps are env-overridable so the staging test suite can create accounts; production leaves them unset.
+  const DEVICE_CAP = Number(env.SIGNUP_DEVICE_CAP || 2);
+  const IP_CAP = Number(env.SIGNUP_IP_CAP || 5);
   const err = (msgAr, msgEn, code, closed) => html(signupPage(L(lang, msgAr, msgEn), env.TURNSTILE_SITE_KEY, closed, lang), code);
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return err("الإيميل مش صحيح.", "That email is not valid.", 400);
   if (!signupAllowed(env, email)) return err("التسجيل مقفول مؤقتًا. بنكمل تجهيز التطبيق وهنفتحه للجميع قريب.", "Sign-up is closed for now while we finish building. It opens to everyone soon.", 403, true);
@@ -1139,13 +1148,13 @@ async function handleSignup(env, request, lang = "ar") {
   } else {
     // حدود قبل إنشاء حساب جديد: ٢ لكل جهاز، و٥ لكل IP في ٢٤ ساعة
     const devCount = await env.DB.prepare("SELECT COUNT(*) AS c FROM users WHERE device_hash=?").bind(deviceId).first();
-    if ((devCount && devCount.c ? devCount.c : 0) >= 2) {
+    if ((devCount && devCount.c ? devCount.c : 0) >= DEVICE_CAP) {
       return html(signupPage(L(lang, "الجهاز ده عليه حسابين خلاص. سجّل دخول بالحساب اللي عندك.", "This device already has two accounts. Sign in with the one you have."), env.TURNSTILE_SITE_KEY, false, lang), 429, devCookie);
     }
     const ipCount = await env.DB.prepare(
       "SELECT COUNT(*) AS c FROM users WHERE signup_ip=? AND created_at>=?"
     ).bind(ip, new Date(Date.now() - 86400000).toISOString()).first();
-    if ((ipCount && ipCount.c ? ipCount.c : 0) >= 5) {
+    if ((ipCount && ipCount.c ? ipCount.c : 0) >= IP_CAP) {
       return html(signupPage(L(lang, "عدد الحسابات من الشبكة دي وصل الحد النهاردة. جرّب بكرة.", "The sign-up limit for this network is reached for today. Try tomorrow."), env.TURNSTILE_SITE_KEY, false, lang), 429, devCookie);
     }
     const refCode = String(cookieGet(request, "mk_ref") || "").trim().toUpperCase();
@@ -1997,6 +2006,124 @@ async function creditReferralIfFirst(env, refereeId) {
   }
 }
 
+// ---------------------------------------------------------------- health
+// One request answers: what version is deployed, which commit, can we reach the database,
+// and when did we last see a TheoremReach callback. Everything else in the reliability layer
+// checks this first.
+async function handleHealth(env) {
+  const started = Date.now();
+  const out = {
+    ok: false,
+    service: "mintkash-app",
+    schema: SCHEMA_VERSION,
+    commit: env.CF_PAGES_COMMIT_SHA || null,
+    branch: env.CF_PAGES_BRANCH || null,
+    url: env.CF_PAGES_URL || null,
+    time: nowIso(),
+    db: { ok: false, ms: null },
+  };
+  try {
+    await env.DB.prepare("SELECT 1 AS x").first();
+    out.db.ok = true;
+    out.db.ms = Date.now() - started;
+    const ev = await env.DB.prepare("SELECT MAX(created_at) AS t FROM events WHERE name='tr_postback'").first();
+    const cr = await env.DB.prepare("SELECT MAX(created_at) AS t FROM surveys").first();
+    const c = await env.DB.prepare(
+      "SELECT (SELECT COUNT(*) FROM users) AS users, (SELECT COUNT(*) FROM surveys) AS surveys, " +
+      "(SELECT COUNT(*) FROM withdrawals WHERE status IN ('requested','pending')) AS openPayouts"
+    ).first();
+    out.lastPostbackAt = (ev && ev.t) || null;
+    out.lastCreditAt = (cr && cr.t) || null;
+    out.counts = { users: c.users || 0, surveys: c.surveys || 0, openPayouts: c.openPayouts || 0 };
+    out.ok = true;
+  } catch (err) {
+    out.db.error = String((err && err.message) || err);
+  }
+  return json(out, out.ok ? 200 : 503, { "cache-control": "no-store" });
+}
+
+// ---------------------------------------------------------------- TheoremReach events (reversals, bans)
+// Contract (docs.theoremreach.com -> Publisher Management API -> Webhooks): POST with
+// ?enc_salt=<event id>&hash=<hmac of the full url up to &hash=>, body {data:{event_type, user_id,
+// reversed_transactions:[{transaction_id, amount_in_dollars, amount_in_currency}], ban_reason, at}}.
+// They retry for about a week, so enc_salt is the idempotency key.
+async function handleTrEvents(env, request, url) {
+  const check = await trVerifyHash(env, url.toString());
+  const salt = (url.searchParams.get("enc_salt") || "").trim();
+  let body = {};
+  try { body = await request.json(); } catch (_) { body = {}; }
+  const data = (body && body.data) || body || {};
+  const kind = String(data.event_type || "").toLowerCase();
+  await logEvent(env, Number(data.user_id) || null, "tr_event", {
+    hash_ok: check.ok, variant: check.variant, enc_salt: salt || null, event_type: kind || null,
+  });
+  if (!check.ok) return json({ ok: false, error: "bad_hash", variant: check.variant }, 403);
+  if (!salt) return json({ ok: false, error: "missing_enc_salt" }, 400);
+  const dupe = await env.DB.prepare("SELECT enc_salt FROM tr_events WHERE enc_salt=?").bind(salt).first();
+  if (dupe) return json({ ok: true, duplicate: true });
+  await env.DB.prepare("INSERT OR IGNORE INTO tr_events(enc_salt,kind,user_id,payload,created_at) VALUES(?,?,?,?,?)")
+    .bind(salt, kind || "unknown", Number(data.user_id) || null, JSON.stringify(body).slice(0, 4000), nowIso()).run();
+
+  if (kind === "reversal") {
+    const list = Array.isArray(data.reversed_transactions) ? data.reversed_transactions : [];
+    const done = [];
+    for (const tx of list) {
+      const tid = String((tx && tx.transaction_id) || "").trim();
+      if (!tid) continue;
+      done.push(await clawbackTransaction(env, tid, data));
+    }
+    await logEvent(env, Number(data.user_id) || null, "tr_reversal", { enc_salt: salt, transactions: done.length });
+    return json({ ok: true, handled: "reversal", transactions: done });
+  }
+  if (kind === "ban") {
+    const uid = Number(data.user_id) || 0;
+    if (uid) {
+      await env.DB.prepare("UPDATE users SET status='flagged' WHERE id=?").bind(uid).run();
+      await logEvent(env, uid, "tr_ban", { enc_salt: salt, reason: data.ban_reason || null });
+    }
+    return json({ ok: true, handled: "ban", user: uid || null });
+  }
+  return json({ ok: true, ignored: kind || "unknown_event" });
+}
+
+// Take a reversed completion back off the balance. The balance never goes below zero: if the user has
+// already spent the points we claw what is there, record the shortfall, and flag the account, so the
+// ledger always explains what happened.
+async function clawbackTransaction(env, transactionId, data) {
+  const s = await env.DB.prepare("SELECT * FROM surveys WHERE provider_tx=?").bind(transactionId).first();
+  if (!s) {
+    await env.DB.prepare("INSERT INTO tr_orphans(transaction_id,reward,partner_id,payload,created_at) VALUES(?,?,?,?,?)")
+      .bind("reversal:" + transactionId, 0, null, JSON.stringify(data).slice(0, 500), nowIso()).run();
+    await logEvent(env, null, "reversal_unknown_tx", { transaction_id: transactionId });
+    return { transaction_id: transactionId, status: "unknown_transaction" };
+  }
+  const already = await env.DB.prepare("SELECT id FROM reversals WHERE provider_tx=?").bind(transactionId).first();
+  if (already) return { transaction_id: transactionId, status: "already_reversed" };
+
+  const bal = await env.DB.prepare("SELECT COALESCE(SUM(delta),0) AS b FROM ledger WHERE user_id=?").bind(s.user_id).first();
+  const have = Number((bal && bal.b) || 0);
+  const want = Number(s.amount || 0);
+  const take = Math.min(want, Math.max(0, have));
+  const shortfall = want - take;
+  await env.DB.batch([
+    env.DB.prepare("INSERT OR IGNORE INTO reversals(provider_tx,user_id,amount,clawed,shortfall,created_at) VALUES(?,?,?,?,?,?)")
+      .bind(transactionId, s.user_id, want, take, shortfall, nowIso()),
+    env.DB.prepare("INSERT INTO ledger(user_id,delta,kind,ref,created_at) VALUES(?,?,?,?,?)")
+      .bind(s.user_id, -take, "reversal", transactionId, nowIso()),
+  ]);
+  if (shortfall > 0) await env.DB.prepare("UPDATE users SET status='flagged' WHERE id=?").bind(s.user_id).run();
+  await logEvent(env, s.user_id, "reversal_clawed", { transaction_id: transactionId, amount: want, clawed: take, shortfall });
+  await notify(env, s.user_id, {
+    kind: "account",
+    title: "تعديل نقاط استبيان",
+    body: shortfall > 0
+      ? `شبكة الاستبيانات رجّعت استبيان اتلغى: -${pts(take)} نقطة. الباقي (${pts(shortfall)} نقطة) كان اتصرف، وحسابك محتاج مراجعة.`
+      : `شبكة الاستبيانات رجّعت استبيان اتلغى: -${pts(take)} نقطة.`,
+    href: "/balance",
+  });
+  return { transaction_id: transactionId, status: "reversed", clawed: take, shortfall };
+}
+
 async function handleTrPostback(env, request, url) {
   const q = url.searchParams;
   const transactionId = (q.get("transaction_id") || "").trim();
@@ -2025,15 +2152,33 @@ async function handleTrPostback(env, request, url) {
 
   await ensureSchema(env.DB);
   const session = await env.DB.prepare("SELECT * FROM tr_sessions WHERE transaction_id=?").bind(transactionId).first();
-  if (!session) return json({ ok: true, status: "unknown_transaction" });
-
-  try { console.log("tr_credit " + JSON.stringify({ uid: session.user_id, tx: transactionId, reward })); } catch (_) {}
-  const result = await creditSurvey(env, session.user_id, "theoremreach", transactionId, reward);
-  if (result.credited) {
-    await env.DB.prepare("UPDATE tr_sessions SET credited_at=? WHERE transaction_id=?").bind(nowIso(), transactionId).run();
-    await notify(env, session.user_id, { kind: "survey", title: "نقاط الاستبيان وصلت", body: `+${reward} نقطة في رصيدك.`, href: "/balance" });
+  // A valid TheoremReach signature is proof the completion happened. A missing wall session is our
+  // bookkeeping problem, so credit anyway and flag the row for reconciliation instead of dropping it.
+  let creditUser = session ? session.user_id : null;
+  const unmatched = !creditUser;
+  if (!creditUser) {
+    const claimed = Number(q.get("user_id") || q.get("external_id") || 0);
+    if (claimed) {
+      const u = await env.DB.prepare("SELECT id FROM users WHERE id=?").bind(claimed).first();
+      if (u) creditUser = u.id;
+    }
   }
-  return json({ ok: true, status: result.duplicate ? "duplicate" : "credited", points: reward });
+  if (!creditUser) {
+    // Nobody to credit: keep the transaction so a human can place it, never a bare 200.
+    await env.DB.prepare("INSERT INTO tr_orphans(transaction_id,reward,partner_id,payload,created_at) VALUES(?,?,?,?,?)")
+      .bind(transactionId, reward, partnerId || null, url.toString().slice(0, 500), nowIso()).run();
+    await logEvent(env, null, "tr_orphan", { transaction_id: transactionId, reward });
+    return json({ ok: true, status: "orphan_queued", points: reward });
+  }
+
+  try { console.log("tr_credit " + JSON.stringify({ uid: creditUser, tx: transactionId, reward, unmatched })); } catch (_) {}
+  const result = await creditSurvey(env, creditUser, "theoremreach", transactionId, reward);
+  if (result.credited) {
+    if (session) await env.DB.prepare("UPDATE tr_sessions SET credited_at=? WHERE transaction_id=?").bind(nowIso(), transactionId).run();
+    if (unmatched) await logEvent(env, creditUser, "credit_without_session", { transaction_id: transactionId, reward });
+    await notify(env, creditUser, { kind: "survey", title: "نقاط الاستبيان وصلت", body: `+${reward} نقطة في رصيدك.`, href: "/balance" });
+  }
+  return json({ ok: true, status: result.duplicate ? "duplicate" : "credited", points: reward, unmatched });
 }
 
 // ---------------------------------------------------------------- JSON API (v1)
@@ -2120,9 +2265,21 @@ export default {
   async fetch(request, env, ctx) {
     try {
       if (!env.DB) return json({ error: "db_not_bound" }, 503);
-      return await handle(request, env, ctx);
+      const res = await handle(request, env, ctx);
+      // API errors are what the watcher counts, so record them here. TheoremReach paths log their own
+      // richer event and are excluded so nothing is counted twice.
+      if (res && res.status >= 400) {
+        const p = new URL(request.url).pathname;
+        if (p.startsWith("/api/") && !p.startsWith("/api/theoremreach/")) {
+          ctx.waitUntil(logEvent(env, null, "http_error", { path: p, status: res.status, method: request.method }));
+        }
+      }
+      return res;
     } catch (err) {
-      return json({ error: "server_error", detail: String((err && err.message) || err) }, 500);
+      const detail = String((err && err.message) || err);
+      const p = new URL(request.url).pathname;
+      ctx.waitUntil(logEvent(env, null, "server_error", { path: p, detail: detail.slice(0, 300) }));
+      return json({ error: "server_error", detail }, 500);
     }
   },
 };
@@ -2133,7 +2290,9 @@ async function handle(request, env, ctx) {
   const lang = langOf(request, url);
 
   // provider callbacks: public, hash-verified, no session, JSON only
+  if (path === "/api/health") return handleHealth(env);
   if (path === "/api/theoremreach/postback") return handleTrPostback(env, request, url);
+  if (path === "/api/theoremreach/events" && request.method === "POST") return handleTrEvents(env, request, url);
   if (path === "/api/cpx/postback") return handleCpxPostback(env, request, url);
 
   if (path === "/api/signup" && request.method === "POST") return handleSignup(env, request, lang);

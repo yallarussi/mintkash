@@ -1,0 +1,325 @@
+#!/usr/bin/env node
+/**
+ * MintKash critical-path tests.
+ *
+ * Plain Node 18+, no dependencies, no framework. Prints one PASS/FAIL line per check and exits
+ * non-zero if anything fails, so `deploy.sh` can stop a production deploy on it.
+ *
+ * Runs against staging (its own database, its own secrets). What it needs from the target:
+ *   SIGNUP_OPEN=1, TURNSTILE_SECRET empty with TURNSTILE_ENFORCE=0, RESEND_API_KEY empty,
+ *   DEV_SHOW_CODE=1, PAYOUTS_OPEN=1, SURVEY_WALL_OPEN=1, SIGNUP_IP_CAP high enough for a run.
+ *
+ * Environment:
+ *   BASE            target origin, e.g. https://mintkash-staging.pages.dev
+ *   TR_SECRET_KEY   the staging TheoremReach secret, to sign postbacks
+ *   TR_PARTNER_ID   defaults to 26329
+ *   EXPECT_COMMIT   if set, the deployed commit from /api/health must equal it
+ */
+import { createHmac } from "node:crypto";
+
+const BASE = (process.env.BASE || "").replace(/\/+$/, "");
+const TR_SECRET = process.env.TR_SECRET_KEY || "";
+const PARTNER = process.env.TR_PARTNER_ID || "26329";
+const EXPECT_COMMIT = process.env.EXPECT_COMMIT || "";
+
+if (!BASE) {
+  console.error("BASE is required (e.g. BASE=https://mintkash-staging.pages.dev)");
+  process.exit(2);
+}
+if (!TR_SECRET) {
+  console.error("TR_SECRET_KEY is required: the staging TheoremReach secret, used to sign postbacks");
+  process.exit(2);
+}
+
+let failures = 0;
+let checks = 0;
+function check(name, ok, detail = "") {
+  checks += 1;
+  if (ok) {
+    console.log(`PASS  ${name}`);
+  } else {
+    failures += 1;
+    console.log(`FAIL  ${name}${detail ? "  —  " + detail : ""}`);
+  }
+  return ok;
+}
+function section(title) {
+  console.log(`\n-- ${title}`);
+}
+
+// ------------------------------------------------------------------ http
+function cookieFrom(res) {
+  const raw = res.headers.getSetCookie ? res.headers.getSetCookie() : [res.headers.get("set-cookie") || ""];
+  const jar = {};
+  for (const c of raw) {
+    if (!c) continue;
+    const [pair] = c.split(";");
+    const i = pair.indexOf("=");
+    if (i > 0) jar[pair.slice(0, i).trim()] = pair.slice(i + 1).trim();
+  }
+  return jar;
+}
+function cookieHeader(jar) {
+  return Object.entries(jar).map(([k, v]) => `${k}=${v}`).join("; ");
+}
+
+async function req(method, path, { body, jar, headers = {}, form = false } = {}) {
+  const url = BASE + path;
+  const h = { ...headers };
+  if (jar && Object.keys(jar).length) h.cookie = cookieHeader(jar);
+  let payload;
+  if (body != null) {
+    if (form) {
+      h["content-type"] = "application/x-www-form-urlencoded";
+      payload = new URLSearchParams(body).toString();
+    } else {
+      h["content-type"] = "application/json";
+      payload = JSON.stringify(body);
+    }
+  }
+  const res = await fetch(url, { method, headers: h, body: payload, redirect: "manual" });
+  const text = await res.text();
+  let json = null;
+  try { json = JSON.parse(text); } catch (_) {}
+  return { res, text, json, status: res.status, location: res.headers.get("location"), jar: cookieFrom(res) };
+}
+
+function signed(url) {
+  const sig = createHmac("sha1", TR_SECRET).update(url).digest("base64")
+    .replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  return url + "&hash=" + sig;
+}
+
+function trUrl(path, params) {
+  const u = new URL(BASE + path);
+  for (const [k, v] of Object.entries(params)) u.searchParams.set(k, String(v));
+  return u.toString();
+}
+
+const rnd = (n) => Array.from({ length: n }, () => Math.floor(Math.random() * 10)).join("");
+const uniq = () => `${Date.now().toString(36)}${Math.floor(Math.random() * 1e6).toString(36)}`;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// ------------------------------------------------------------------ accounts
+async function signup(email, phone, refCode) {
+  const jar = refCode ? { mk_ref: refCode } : {};
+  const r = await req("POST", "/api/signup", {
+    form: true,
+    jar,
+    body: { email, phone, "cf-turnstile-response": "" },
+  });
+  Object.assign(jar, r.jar);
+  return { r, jar };
+}
+
+async function verify(email, jar, code) {
+  const r = await req("POST", "/api/verify", { form: true, jar, body: { email, code, lang: "ar" } });
+  Object.assign(jar, r.jar);
+  return r;
+}
+
+/** Sign up, read the dev code off the page, verify, return {id, code, jar, refCode}. */
+async function newUser(label, refCode) {
+  const email = `${label}-${uniq()}@mintkash.test`;
+  const phone = "010" + rnd(8);
+  const up = await signup(email, phone, refCode);
+  if (!up.r.res.status && !up.r.res) throw new Error("signup request failed");
+  const hint = up.r.text.match(/(?:وضع التطوير|Dev mode)[\s\S]{0,140}?(\d{6})/);
+  if (!hint) {
+    throw new Error(`no dev code on the signup page (status ${up.r.status}); is DEV_SHOW_CODE=1 and RESEND_API_KEY empty on this target?`);
+  }
+  const v = await verify(email, up.jar, hint[1]);
+  if (v.status !== 303) throw new Error(`verify returned ${v.status}, expected 303`);
+  const me = await req("GET", "/api/v1/me", { jar: up.jar });
+  if (me.status !== 200) throw new Error(`/api/v1/me returned ${me.status} after verify`);
+  return { id: me.json.user.id, email, phone, jar: up.jar, refCode: me.json.refCode };
+}
+
+async function balance(u) {
+  const r = await req("GET", "/api/v1/balance", { jar: u.jar });
+  return r.json || {};
+}
+
+async function creditViaPostback(userId, points) {
+  const tx = "test-" + uniq();
+  const url = signed(trUrl("/api/theoremreach/postback", {
+    transaction_id: tx, reward: points, partner_id: PARTNER, user_id: userId,
+  }));
+  const r = await req("GET", url.replace(BASE, ""));
+  return { tx, ...r };
+}
+
+// ------------------------------------------------------------------ run
+async function main() {
+  console.log(`MintKash critical path against ${BASE}\n`);
+
+  section("health");
+  const h = await req("GET", "/api/health");
+  check("health returns 200", h.status === 200, `status ${h.status}`);
+  check("health reports ok", !!(h.json && h.json.ok), JSON.stringify(h.json).slice(0, 200));
+  check("health reports the database reachable", !!(h.json && h.json.db && h.json.db.ok), JSON.stringify(h.json && h.json.db));
+  if (EXPECT_COMMIT) {
+    check("deployed commit matches the one being promoted", h.json && h.json.commit === EXPECT_COMMIT,
+      `deployed ${h.json && h.json.commit} expected ${EXPECT_COMMIT}`);
+  }
+
+  section("signup and email code");
+  const a = await newUser("a");
+  check("signup + code + verify produce a session", !!a.id, `user ${a.id}`);
+  const me = await req("GET", "/api/v1/me", { jar: a.jar });
+  check("session reads the account back", me.json && me.json.user && me.json.user.email === a.email, JSON.stringify(me.json).slice(0, 160));
+  check("account is marked verified", me.json && me.json.user && me.json.user.verified === true);
+  check("account has an invite code", me.json && typeof me.json.refCode === "string" && me.json.refCode.length >= 4, me.json && me.json.refCode);
+
+  const noSession = await req("GET", "/api/v1/me");
+  check("no cookie is rejected with 401", noSession.status === 401, `status ${noSession.status}`);
+
+  section("daily claim");
+  const beforeDaily = await balance(a);
+  const d1 = await req("POST", "/api/v1/daily/claim", { jar: a.jar });
+  check("daily claim succeeds", d1.status === 200 && d1.json && d1.json.ok === true, JSON.stringify(d1.json));
+  check("daily claim pays points", d1.json && d1.json.amount > 0, `amount ${d1.json && d1.json.amount}`);
+  const d2 = await req("POST", "/api/v1/daily/claim", { jar: a.jar });
+  check("a second claim the same day pays nothing", d2.json && d2.json.already === true, JSON.stringify(d2.json));
+  const afterDaily = await balance(a);
+  const dailyPiasters = (d1.json && d1.json.amount) * 3;
+  check("balance moved by exactly the daily reward",
+    afterDaily.available - beforeDaily.available === dailyPiasters,
+    `${beforeDaily.available} -> ${afterDaily.available}, expected +${dailyPiasters}`);
+
+  section("points credit from a TheoremReach postback");
+  const wall = await req("GET", "/offers/wall", { jar: a.jar });
+  const txMatch = wall.text.match(/transaction_id=([A-Za-z0-9-]+)/);
+  check("wall page starts a transaction", !!txMatch, `status ${wall.status}`);
+  if (!txMatch) throw new Error("cannot continue without a wall transaction id");
+  const tx = txMatch[1];
+  const balBefore = (await balance(a)).available;
+  const url = signed(trUrl("/api/theoremreach/postback", { transaction_id: tx, reward: 100, partner_id: PARTNER }));
+  const p1 = await req("GET", url.replace(BASE, ""));
+  check("signed postback credits", p1.status === 200 && p1.json && p1.json.status === "credited", JSON.stringify(p1.json));
+  const balAfter = (await balance(a)).available;
+  check("credit is worth 100 points at 3 piasters each", balAfter - balBefore === 300, `${balBefore} -> ${balAfter}`);
+
+  const p2 = await req("GET", url.replace(BASE, ""));
+  const balAfterReplay = (await balance(a)).available;
+  check("a replayed postback credits nothing", p2.json && p2.json.status === "duplicate", JSON.stringify(p2.json));
+  check("a replayed postback leaves the balance alone", balAfterReplay === balAfter, `${balAfter} -> ${balAfterReplay}`);
+
+  const unsigned = trUrl("/api/theoremreach/postback", { transaction_id: "forged-" + uniq(), reward: 999, partner_id: PARTNER });
+  const forged = await req("GET", unsigned.replace(BASE, ""));
+  check("an unsigned postback is rejected", forged.status === 403, `status ${forged.status}`);
+
+  section("a valid completion with no wall session");
+  const orphanish = await creditViaPostback(a.id, 50);
+  check("it still credits the user", orphanish.json && orphanish.json.status === "credited", JSON.stringify(orphanish.json));
+  check("and says it was credited without a session", orphanish.json && orphanish.json.unmatched === true, JSON.stringify(orphanish.json));
+
+  section("reversal");
+  const balBeforeRev = (await balance(a)).available;
+  const salt = "test-" + uniq();
+  const revUrl = signed(trUrl("/api/theoremreach/events", { enc_salt: salt }));
+  const rev = await req("POST", revUrl.replace(BASE, ""), {
+    body: { data: { event_type: "reversal", user_id: a.id, reversed_transactions: [{ transaction_id: tx, amount_in_dollars: "0.03", amount_in_currency: "100" }] } },
+  });
+  check("reversal is accepted", rev.status === 200 && rev.json && rev.json.handled === "reversal", JSON.stringify(rev.json));
+  const balAfterRev = (await balance(a)).available;
+  check("the reversed points come off the balance", balBeforeRev - balAfterRev === 300, `${balBeforeRev} -> ${balAfterRev}`);
+  const revAgain = await req("POST", revUrl.replace(BASE, ""), {
+    body: { data: { event_type: "reversal", user_id: a.id, reversed_transactions: [{ transaction_id: tx }] } },
+  });
+  const balAfterRev2 = (await balance(a)).available;
+  check("a resent event is ignored by enc_salt", revAgain.json && revAgain.json.duplicate === true, JSON.stringify(revAgain.json));
+  check("and takes nothing more off the balance", balAfterRev2 === balAfterRev, `${balAfterRev} -> ${balAfterRev2}`);
+  const forgedRev = await req("POST", trUrl("/api/theoremreach/events", { enc_salt: "x-" + uniq() }).replace(BASE, ""), {
+    body: { data: { event_type: "reversal", user_id: a.id, reversed_transactions: [] } },
+  });
+  check("an unsigned event is rejected", forgedRev.status === 403, `status ${forgedRev.status}`);
+
+  section("referral attribution");
+  const b = await newUser("b", a.refCode);
+  const bBefore = await balance(b);
+  const bCredit = await creditViaPostback(b.id, 120);
+  check("the invitee's first survey credits", bCredit.json && bCredit.json.status === "credited", JSON.stringify(bCredit.json));
+  await sleep(300);
+  const bAfter = await balance(b);
+  const aAfterRef = await balance(a);
+  check("the invitee is paid the referral bonus", bAfter.available - bBefore.available === 120 * 3 + 250 * 3,
+    `${bBefore.available} -> ${bAfter.available}`);
+  check("the inviter is paid too", aAfterRef.available - balAfterRev2 === 250 * 3, `${balAfterRev2} -> ${aAfterRef.available}`);
+
+  section("withdrawal validation");
+  let bal = await balance(a);
+  let guard = 0;
+  while (bal.available < 5200 && guard < 25) {
+    await creditViaPostback(a.id, 100);
+    bal = await balance(a);
+    guard += 1;
+  }
+  check("balance is enough to test a payout", bal.available >= 5000, `available ${bal.available}`);
+
+  const belowMin = await req("POST", "/api/withdraw", {
+    form: true, jar: a.jar,
+    body: { amount: "10", method: "instapay", wallet: "tester@instapay", full_name: "Test User Name" },
+  });
+  check("a request below the minimum is refused", belowMin.status === 303 && String(belowMin.location).includes("err="), String(belowMin.location));
+
+  const overBalance = await req("POST", "/api/withdraw", {
+    form: true, jar: a.jar,
+    body: { amount: "99999", method: "instapay", wallet: "tester@instapay", full_name: "Test User Name" },
+  });
+  check("a request above the balance is refused", overBalance.status === 303 && String(overBalance.location).includes("err="), String(overBalance.location));
+
+  const badMethod = await req("POST", "/api/withdraw", {
+    form: true, jar: a.jar,
+    body: { amount: "50", method: "paypal", wallet: "tester@instapay", full_name: "Test User Name" },
+  });
+  check("an unknown payout method is refused", badMethod.status === 303 && String(badMethod.location).includes("err="), String(badMethod.location));
+
+  const badWallet = await req("POST", "/api/withdraw", {
+    form: true, jar: a.jar,
+    body: { amount: "50", method: "vodafone", wallet: "12345", full_name: "Test User Name" },
+  });
+  check("a malformed wallet number is refused", badWallet.status === 303 && String(badWallet.location).includes("err="), String(badWallet.location));
+
+  const noName = await req("POST", "/api/withdraw", {
+    form: true, jar: a.jar,
+    body: { amount: "50", method: "instapay", wallet: "tester@instapay", full_name: "ab" },
+  });
+  check("a missing full name is refused", noName.status === 303 && String(noName.location).includes("err="), String(noName.location));
+
+  const good = await req("POST", "/api/withdraw", {
+    form: true, jar: a.jar,
+    body: { amount: "50", method: "instapay", wallet: "tester@instapay", full_name: "Test User Name", show_proof: "1" },
+  });
+  check("a valid request is accepted", good.status === 303 && String(good.location).includes("ok=1"), `${good.status} ${good.location}`);
+
+  const list = await req("GET", "/api/v1/withdrawals", { jar: a.jar });
+  const rows = (list.json && list.json.requests) || [];
+  check("the request is recorded as requested", rows.length === 1 && rows[0].status === "requested" && rows[0].amount === 5000,
+    JSON.stringify(rows));
+  const balAfterReq = await balance(a);
+  check("requesting does not debit the balance", balAfterReq.available === bal.available, `${bal.available} -> ${balAfterReq.available}`);
+
+  const second = await req("POST", "/api/withdraw", {
+    form: true, jar: a.jar,
+    body: { amount: "50", method: "instapay", wallet: "other@instapay", full_name: "Test User Name" },
+  });
+  check("a second request the same day is refused", second.status === 303 && String(second.location).includes("err="), String(second.location));
+
+  section("ban event");
+  const banUrl = signed(trUrl("/api/theoremreach/events", { enc_salt: "ban-" + uniq() }));
+  const ban = await req("POST", banUrl.replace(BASE, ""), { body: { data: { event_type: "ban", user_id: b.id, ban_reason: "test" } } });
+  check("ban is accepted", ban.status === 200 && ban.json && ban.json.handled === "ban", JSON.stringify(ban.json));
+
+  console.log(`\n${checks - failures}/${checks} checks passed`);
+  if (failures) {
+    console.log(`\nFAILED: ${failures} check(s). Do not deploy.`);
+    process.exit(1);
+  }
+  console.log("\nOK: every critical path behaves.");
+}
+
+main().catch((err) => {
+  console.error("\nTEST RUN ABORTED:", err && err.message ? err.message : err);
+  process.exit(1);
+});

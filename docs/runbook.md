@@ -1,0 +1,146 @@
+# MintKash reliability runbook
+
+Everything here is built, deployed and tested as of 2026-12-20. If you are reading this because
+something broke, jump to [Alerts](#alerts) or [Rollback](#rollback).
+
+## What runs where
+
+| Thing | Where | What it is |
+| --- | --- | --- |
+| App | `mintkash-app` → https://app.mintkash.com | Cloudflare Pages worker, D1 `mintkash-db` (`2002ee11-86be-43f3-ab7e-f4f9a6b18511`) |
+| Site | `mintkash` → https://mintkash.com | Static marketing site |
+| Staging | `mintkash-staging` → https://mintkash-staging.pages.dev | Same worker, its **own** D1 `mintkash-staging` (`afb5649f-80cd-48d5-9042-7deb9fd6fec1`) |
+| Watcher + reconciler | `mintkash-ops` → https://mintkash-ops.rossi-lel-shoghl.workers.dev | Worker, cron every 5 min and daily 06:00 UTC |
+| Tests | `tests/critical.mjs` | 40 checks, run by `deploy.sh` before production |
+| Deploy | `deploy.sh` | staging → tests → production, same commit |
+| Alert inbox | `paselabdallah4@gmail.com` | From `MintKash Ops <ops@yallarussi.com>`, subject starts `[MintKash]` |
+
+The app answers **`GET /api/health`** with the deployed commit, schema version, database reachability,
+the last TheoremReach callback and the last credit. Every other part of this system checks it first.
+
+## The daily check
+
+At 06:00 UTC (08:00 Cairo) the ops worker compares TheoremReach's conversion count for the previous
+UTC day with the number of surveys we credited, and emails the result. One email a day either way, so
+silence means the reconciler itself is broken (which the watcher also alerts on).
+
+Reading it:
+
+- **`Difference 0`** — nothing to do.
+- **`We credited FEWER`** — the failure that matters: someone did a survey and got nothing.
+  1. Open `publishers.theoremreach.com/exports`, generate the Transactions export for that UTC day.
+  2. `node scripts/reconcile.mjs --csv <file> --date <day> --direct` lists the transaction ids they
+     have that we do not, with the user on our side where we have a row.
+  3. Credit by hand through the TR dashboard users page or an `adjust` ledger row, and note it.
+- **`We credited MORE`** — a duplicate credit, a credit for a reversed transaction, or their report
+  has not settled for that day yet (check again the next day before acting).
+
+Per-transaction detail only exists in that CSV; their reporting API gives per-day counts only.
+
+## Alerts
+
+The watcher runs every 5 minutes and emails at most once per condition per 6 hours. Every alert names
+the endpoint, the user or the transaction.
+
+| Key | Meaning | First action |
+| --- | --- | --- |
+| `path:*` | A public path answered something other than 200 | `curl -I` it; check the last deployment (`./deploy.sh status`) |
+| `health` | `/api/health` is not ok, or the database is unreachable from the app | Check the D1 dashboard; if the app is down, roll back |
+| `badhash_real` | A postback had a valid transaction id but a hash we rejected | A real completion was lost. Check `TR_SECRET_KEY` and the secondary key in the publisher dashboard, then credit the user by hand |
+| `badhash_spike` | 5+ hash failures, none matching a wall session | Usually probing. Nothing to do unless it keeps up |
+| `app_errors` | The app recorded a `server_error` / `credit_error` / `referral_error` | The alert carries the path, user and message |
+| `http_5xx` | 5xx responses on the API | Roll back if it started with a deploy |
+| `http_4xx` | 20+ client errors (not 401) in 12 minutes | Usually a client change; the alert lists the paths |
+| `payout_stuck:<id>` | A payout request has waited over 24 hours | Approve or fail it in `/admin`; the user is waiting |
+| `payout_failed:<id>` | A payout was marked failed | Confirm the user was told, and that the balance was restored |
+| `orphan:<id>` | A valid completion we could not attach to any user | Find the user in the TR dashboard and credit them by hand |
+| `reversal_short:<tx>` | A reversal could not be taken in full | The balance was clamped at zero and the account flagged; decide whether to pursue |
+| `recon_missing` | Yesterday's reconciliation did not run by 10:00 Cairo | Check the worker's cron history and the TR credentials |
+
+`GET /status` on the worker (header `X-Ops-Token: <ALERT_TOKEN>`) returns the whole current picture
+as JSON, including the last 7 reconciliations.
+
+## Deploying
+
+```bash
+export CLOUDFLARE_API_TOKEN=...        # the token in the vault: "Cloudflare API token - mintkash reliability"
+export CLOUDFLARE_ACCOUNT_ID=8c551e84b4d76e31e0f0634dee2ad4a7
+export STAGING_TR_SECRET_KEY=...       # the staging TheoremReach secret, for the test postbacks
+./deploy.sh
+```
+
+What it enforces:
+
+1. Refuses to deploy if `.dev.vars` is in the directory (it would be published as a public asset).
+2. Ships only the app: `.git`, `docs/`, `tests/`, `scripts/`, `ops/`, `db/` and `.dev.vars` never reach the CDN.
+3. Deploys to staging and waits until `/api/health` on staging reports **this exact commit**.
+4. Runs the 40 critical-path checks against staging. Any failure stops there; production is untouched.
+5. Deploys the same commit to production and waits until production reports it.
+6. Runs the read-only smoke against production.
+
+The commit in `/api/health` is Cloudflare's own `CF_PAGES_COMMIT_SHA` for the deployment, so it is
+evidence, not a label the script writes. `./deploy.sh status` shows both sides.
+
+## Rollback
+
+```bash
+./deploy.sh rollback          # previous deployment
+./deploy.sh rollback <id>     # a specific one
+```
+
+Under a minute, measured on staging: the API call returns in ~1 second, and the edge serves the old
+worker within a few seconds. Cloudflare keeps every previous deployment, so this works weeks later.
+
+**What happens to the data.** D1 is not part of a deployment and is **not rolled back**. Writes made
+between the bad deploy and the rollback stay. Two consequences:
+
+- Schema is additive (`ensureSchema` only does `CREATE ... IF NOT EXISTS` and swallows failed `ALTER`s),
+  so the old code runs against the newer schema without breaking. Nothing is dropped on a rollback.
+- Bad *writes* survive a rollback: a wrong credit is still wrong. Rollback stops the bleeding, it does
+  not undo damage. Fix data with a compensating `ledger` row (`kind='adjust'`), never by editing
+  history, so the user can be shown a record. The daily reconciliation is what finds these.
+
+Rolling back does not change the commit that staging is on. Run `./deploy.sh` again once the bug is
+fixed; the gate applies again.
+
+## Staging
+
+- https://mintkash-staging.pages.dev, its own database, its own `SESSION_SECRET`, `ADMIN_TOKEN` and
+  `TR_SECRET_KEY`. A staging postback cannot be replayed against production because the secrets differ.
+- Deliberately different from production, and only for testing: `SIGNUP_OPEN=1`, `PAYOUTS_OPEN=1`,
+  `SURVEY_WALL_OPEN=1`, `DEV_SHOW_CODE=1` (the login code is printed on the page), `TURNSTILE_SECRET`
+  empty with `TURNSTILE_ENFORCE=0` (no human check), `RESEND_API_KEY` empty (no email is sent),
+  `SIGNUP_IP_CAP=500` (the suite creates accounts from one address), `TR_API_KEY=staging-not-used`
+  (nothing can reach TheoremReach from staging).
+- To wipe it: `npx wrangler d1 execute mintkash-staging --remote --command "DELETE FROM users"` plus
+  the tables you care about, or recreate the database. The suite is written to tolerate leftovers.
+
+## Secrets and renewal
+
+| Secret | Where | Renewal |
+| --- | --- | --- |
+| Cloudflare API token (D1 + Pages + Workers, one account) | vault `Cloudflare API token - mintkash reliability (D1+Pages+Workers)` | **expires 2027-03-20** |
+| TheoremReach API key + secret (app 26329) | vault `TheoremReach API key - MintKash app 26329`; also in the app and the ops worker | rotate in the publisher dashboard, then update both |
+| `ALERT_TOKEN` (worker access) | `npx wrangler secret put ALERT_TOKEN` in `ops/` | no expiry |
+| Resend key | vault `Resend API key - yallarussi.com`; `RESEND_API_KEY` on the ops worker | no expiry |
+
+**The token expires 2027-03-20.** When it does, deploys stop and the watcher keeps running (it uses
+its own secrets) but you cannot deploy or read D1. Put a reminder in the calendar for 2027-03-01.
+
+## What this cannot catch
+
+- **A wrong number that everyone agrees on.** If TheoremReach records 12 conversions and we credit 12
+  but each for the wrong amount, reconciliation sees 12 = 12. Amounts are only compared per day in
+  aggregate (our EGP of points against their USD revenue), not per transaction.
+- **A user who was silently not credited and whose completion never reached us at all.** If their
+  postback never arrives, neither side has a row here. Only the TR report count catches that, one day
+  later, as a negative difference.
+- **Reversals before the webhook is switched on.** The endpoint exists and is tested, but TheoremReach
+  only sends events once `Event Webhook URL` is set in App Details. Until then a reversal is invisible.
+- **Abuse.** Duplicate accounts, one person farming the wall, a stolen session. The app has per-device
+  and per-IP caps and a wallet-per-account rule, but nothing here watches for a pattern across days.
+- **Client-side breakage.** If a page's JavaScript fails, the server still answers 200. The checks see
+  the response, not the rendered page.
+- **A slow site.** Checks are pass/fail on status code; latency is recorded but not alerted on.
+- **The watcher being wrong in the same way twice.** If the checks themselves are broken, they report
+  healthy. The one guard is the daily email: no email means the reconciler did not run.

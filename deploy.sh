@@ -1,0 +1,155 @@
+#!/usr/bin/env bash
+# MintKash deploy. Staging first, tests, then production — the same commit both times.
+#
+#   ./deploy.sh                     deploy the current commit
+#   ./deploy.sh --skip-tests        emergency only: deploy without the test gate (it says so, loudly)
+#   ./deploy.sh rollback            put production back on the previous deployment
+#   ./deploy.sh rollback <id>       put production back on a specific deployment id
+#   ./deploy.sh status              what is live on staging and production right now
+#
+# Needs: CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID, STAGING_TR_SECRET_KEY (for the test postbacks).
+# Works by hand and from CI.
+set -euo pipefail
+
+STAGING_PROJECT="${STAGING_PROJECT:-mintkash-staging}"
+PROD_PROJECT="${PROD_PROJECT:-mintkash-app}"
+STAGING_URL="${STAGING_URL:-https://mintkash-staging.pages.dev}"
+PROD_URL="${PROD_URL:-https://app.mintkash.com}"
+API="https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/pages/projects"
+
+red()   { printf '\033[31m%s\033[0m\n' "$*"; }
+green() { printf '\033[32m%s\033[0m\n' "$*"; }
+say()   { printf '\n== %s\n' "$*"; }
+
+need() {
+  for v in "$@"; do
+    if [ -z "${!v:-}" ]; then red "missing $v"; exit 2; fi
+  done
+}
+
+# What is actually serving, not what was built last. After a rollback Cloudflare keeps the newer
+# deployment as "latest" and moves "canonical" back, so canonical is the only honest answer.
+live_deployment() { # project -> "id commit url"
+  curl -s -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$API/$1" \
+    | jq -r '.result.canonical_deployment | [.id, (.deployment_trigger.metadata.commit_hash // ""), (.url // "")] | @tsv'
+}
+
+# The newest deployment that is not the one serving right now.
+previous_deployment() { # project
+  local live
+  live=$(curl -s -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$API/$1" | jq -r '.result.canonical_deployment.id // ""')
+  curl -s -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$API/$1/deployments?per_page=10&env=production" \
+    | jq -r --arg live "$live" '[.result[] | select(.id != $live)][0].id // empty'
+}
+
+wait_for_commit() { # url project commit -> 0 when the live deployment reports that commit
+  local url="$1" project="$2" commit="$3" i
+  for i in $(seq 1 40); do
+    local live
+    live=$(curl -s "$url/api/health" | jq -r '.commit // empty' 2>/dev/null || true)
+    if [ "$live" = "$commit" ]; then return 0; fi
+    sleep 3
+  done
+  red "$project never reported commit $commit at $url (last: ${live:-none})"
+  return 1
+}
+
+# Only the app ships. Source, tests, docs and the worker never reach the CDN, and .dev.vars never leaves the machine.
+build_dist() {
+  DIST=$(mktemp -d)
+  rsync -a \
+    --exclude '.git' --exclude '.dev.vars' --exclude 'node_modules' --exclude '.wrangler' \
+    --exclude 'docs' --exclude 'tests' --exclude 'scripts' --exclude 'ops' --exclude '.github' \
+    --exclude 'db' --exclude 'deploy.sh' --exclude 'README.md' --exclude 'LICENSE' --exclude '*.tar.gz' \
+    ./ "$DIST"/
+  echo "shipping $(find "$DIST" -type f | wc -l | tr -d ' ') files"
+}
+
+deploy_one() { # project branch
+  local project="$1" branch="$2"
+  npx --yes wrangler@3 pages deploy "$DIST" \
+    --project-name="$project" \
+    --branch="$branch" \
+    --commit-hash="$COMMIT" \
+    --commit-message="$MSG" \
+    --commit-dirty=true 2>&1 | tail -4
+}
+
+case "${1:-deploy}" in
+  rollback)
+    need CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID
+    TARGET="${2:-}"
+    if [ -z "$TARGET" ]; then TARGET=$(previous_deployment "$PROD_PROJECT"); fi
+    if [ -z "$TARGET" ]; then red "no previous deployment found"; exit 1; fi
+    SHORT="${TARGET:0:8}"
+    say "rolling $PROD_PROJECT back to $TARGET"
+    START=$(date +%s)
+    curl -s -X POST -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+      "$API/$PROD_PROJECT/deployments/$TARGET/rollback" | jq -c '{success, errors}'
+    LIVE=""
+    for i in $(seq 1 60); do
+      LIVE=$(curl -s "$PROD_URL/api/health" | jq -r '.url // empty' 2>/dev/null || true)
+      case "$LIVE" in *"$SHORT"*) break ;; esac
+      sleep 1
+    done
+    case "$LIVE" in
+      *"$SHORT"*) green "serving $SHORT after $(( $(date +%s) - START ))s ($LIVE)" ;;
+      *) red "rollback did not take effect: serving ${LIVE:-nothing}"; exit 1 ;;
+    esac
+    echo "note: the database was not rolled back. See docs/runbook.md."
+    exit 0
+    ;;
+
+  status)
+    need CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID
+    echo "staging serving:    $(live_deployment "$STAGING_PROJECT")"
+    echo "production serving: $(live_deployment "$PROD_PROJECT")"
+    echo "staging health:    $(curl -s "$STAGING_URL/api/health")"
+    echo "production health: $(curl -s "$PROD_URL/api/health")"
+    exit 0
+    ;;
+
+  deploy|--skip-tests)
+    ;;
+  *)
+    red "unknown command: $1"; exit 2
+    ;;
+esac
+
+need CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID
+COMMIT=$(git rev-parse HEAD)
+MSG=$(git log -1 --pretty=%s | cut -c1-120)
+say "deploying $COMMIT  $MSG"
+
+# A .dev.vars in the directory would be uploaded as a public asset. Never ship it.
+if [ -f .dev.vars ]; then
+  red ".dev.vars is in this directory and would be published. Move it out, then deploy."
+  exit 1
+fi
+
+say "staging -> $STAGING_PROJECT"
+build_dist
+deploy_one "$STAGING_PROJECT" main
+wait_for_commit "$STAGING_URL" "$STAGING_PROJECT" "$COMMIT" || { red "staging did not come up; production untouched"; exit 1; }
+green "staging is live on $COMMIT"
+
+if [ "${1:-deploy}" = "--skip-tests" ]; then
+  red "SKIPPING THE TEST GATE (--skip-tests). Recording it in the deploy log."
+else
+  need STAGING_TR_SECRET_KEY
+  say "critical-path tests against staging"
+  if ! BASE="$STAGING_URL" TR_SECRET_KEY="$STAGING_TR_SECRET_KEY" EXPECT_COMMIT="$COMMIT" node tests/critical.mjs; then
+    red "tests failed. production is untouched, staging stays on $COMMIT for inspection."
+    exit 1
+  fi
+  green "tests passed"
+fi
+
+say "production -> $PROD_PROJECT"
+deploy_one "$PROD_PROJECT" main
+wait_for_commit "$PROD_URL" "$PROD_PROJECT" "$COMMIT" || { red "production did not report $COMMIT; roll back with ./deploy.sh rollback"; exit 1; }
+
+say "smoke on production"
+node scripts/smoke.mjs --base "$PROD_URL" --commit "$COMMIT" || { red "production smoke failed; roll back with ./deploy.sh rollback"; exit 1; }
+
+green "done: $COMMIT is live on $PROD_URL and $STAGING_URL"

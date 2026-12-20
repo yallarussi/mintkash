@@ -1,0 +1,21 @@
+name = "mintkash-ops"
+main = "src/index.js"
+compatibility_date = "2026-12-19"
+workers_dev = true
+
+# Every 5 minutes: the alerting pass. 06:00 UTC (08:00 Cairo): the daily reconciliation.
+[triggers]
+crons = ["*/5 * * * *", "0 6 * * *"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "mintkash-db"
+database_id = "2002ee11-86be-43f3-ab7e-f4f9a6b18511"
+
+[vars]
+APP_BASE = "https://app.mintkash.com"
+SITE_BASE = "https://mintkash.com"
+ALERT_TO = "paselabdallah4@gmail.com"
+ALERT_FROM = "MintKash Ops <ops@yallarussi.com>"
+TR_APP_ID = "26329"
+# Secrets (wrangler secret put): ALERT_TOKEN, RESEND_API_KEY, TR_API_KEY, TR_SECRET_KEY

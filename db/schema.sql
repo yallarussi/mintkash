@@ -154,3 +154,35 @@ CREATE TABLE IF NOT EXISTS game_sessions(
   game TEXT
 );
 CREATE INDEX IF NOT EXISTS game_sessions_user ON game_sessions(user_id);
+
+-- reliability layer (added 2026-12-20): TheoremReach events, unattributed completions, reversals.
+CREATE TABLE IF NOT EXISTS tr_events(
+  enc_salt TEXT PRIMARY KEY,        -- TheoremReach's event id; they retry for ~a week, so this is the dedupe key
+  kind TEXT,                        -- reversal | ban | unknown
+  user_id INTEGER,
+  payload TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS tr_orphans(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  transaction_id TEXT,
+  reward INTEGER,
+  partner_id TEXT,
+  payload TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS tr_orphans_tx ON tr_orphans(transaction_id);
+CREATE TABLE IF NOT EXISTS reversals(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  provider_tx TEXT UNIQUE,
+  user_id INTEGER,
+  amount INTEGER,                   -- what we had credited, piasters
+  clawed INTEGER,                   -- what we actually took back
+  shortfall INTEGER,                -- what the user had already spent
+  created_at TEXT NOT NULL
+);
+
+-- the ops worker's own tables (it creates them itself; listed here so a fresh database is complete)
+CREATE TABLE IF NOT EXISTS ops_state(key TEXT PRIMARY KEY, value TEXT, updated_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS ops_runs(id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT, ok INTEGER, alerts INTEGER, detail TEXT, created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS ops_recon(day TEXT PRIMARY KEY, tr_conversions INTEGER, our_credits INTEGER, delta INTEGER, revenue_usd REAL, our_cost_egp REAL, ok INTEGER, detail TEXT, created_at TEXT NOT NULL);
