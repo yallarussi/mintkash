@@ -255,11 +255,12 @@ async function collect(env) {
   let health = null;
   try {
     const res = await fetch(env.APP_BASE + "/api/health", { headers: { "user-agent": "MintKashOps/1.0" } });
-    health = await res.json().catch(() => null);
+    const raw = await res.text();
+    try { health = JSON.parse(raw); } catch (_) { health = { raw: raw.slice(0, 300) }; }
     if (!res.ok || !health || !health.ok || !health.db || !health.db.ok) {
       add("health", "critical", "health endpoint is not ok", [
-        `HTTP ${res.status}`,
-        `body: ${JSON.stringify(health).slice(0, 400)}`,
+        `HTTP ${res.status} from ${env.APP_BASE}/api/health`,
+        `body: ${raw.slice(0, 400)}`,
       ]);
     }
   } catch (err) {
@@ -420,7 +421,6 @@ async function runWatch(env, opts = {}) {
     const recent = prev && Date.now() - new Date(prev.updated_at).getTime() < ALERT_COOLDOWN_MIN * 60000;
     if (recent && !opts.force) continue;
     fresh.push(a);
-    await stateSet(env, "alert:" + a.key, nowIso());
   }
   let email = null;
   if (fresh.length) {
@@ -436,9 +436,15 @@ async function runWatch(env, opts = {}) {
     lines.push("");
     lines.push("This is the monitoring worker. It emails once per condition per 6 hours.");
     email = await sendEmail(env, subject, lines.join("\n"));
+    // Only start the cooldown once the mail actually went out. A broken alert channel must not look
+    // like a delivered alert, or the next 6 hours are silent.
+    if (email && email.sent) {
+      for (const a of fresh) await stateSet(env, "alert:" + a.key, nowIso());
+    }
   }
+  const delivered = !fresh.length || (email && email.sent);
   await env.DB.prepare("INSERT INTO ops_runs(kind,ok,alerts,detail,created_at) VALUES('watch',?,?,?,?)")
-    .bind(fresh.length ? 0 : 1, fresh.length, JSON.stringify({ keys: fresh.map((a) => a.key) }).slice(0, 2000), nowIso()).run();
+    .bind(delivered ? 1 : 0, fresh.length, JSON.stringify({ keys: fresh.map((a) => a.key), email }).slice(0, 2000), nowIso()).run();
   return { at: snap.at, alerts: fresh.map((a) => a.key), snapshot: snap, email };
 }
 
