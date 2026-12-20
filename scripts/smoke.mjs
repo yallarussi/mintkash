@@ -21,11 +21,13 @@ function check(name, ok, detail = "") {
   else { failures += 1; console.log(`FAIL  ${name}${detail ? "  —  " + detail : ""}`); }
 }
 
+// Redirects are followed: /terms 308s to /terms/ and the app 303s / to /signup. What matters is
+// where a visitor lands.
 async function code(url, expect) {
   try {
-    const res = await fetch(url, { redirect: "manual", headers: { "user-agent": "MintKashSmoke/1.0" } });
+    const res = await fetch(url, { redirect: "follow", headers: { "user-agent": "MintKashSmoke/1.0" } });
     const ok = expect.includes(res.status);
-    check(`${url} -> ${res.status}`, ok, ok ? "" : `expected ${expect.join(" or ")}`);
+    check(`${url} -> ${res.status}${res.url !== url ? " (" + res.url + ")" : ""}`, ok, ok ? "" : `expected ${expect.join(" or ")}`);
     return res;
   } catch (err) {
     check(`${url} reachable`, false, String((err && err.message) || err));
@@ -39,7 +41,7 @@ const targets = [
   [SITE + "/privacy", [200]],
   [SITE + "/app/", [200]],
   [APP + "/signup", [200]],
-  [APP + "/", [200, 303]],
+  [APP + "/", [200]],
 ];
 for (const [url, expect] of targets) await code(url, expect);
 
