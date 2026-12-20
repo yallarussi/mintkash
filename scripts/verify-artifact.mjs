@@ -34,9 +34,10 @@ const arg = (name, fallback) => {
 const DIST = resolve(arg("dist", ""));
 const KIND = arg("kind", "app");
 const ROUTES_FILE = arg("routes", "");
+const LIVE = arg("live", "").replace(/\/+$/, "");
 
-if (!DIST || !existsSync(DIST)) {
-  console.error("need --dist pointing at the built directory");
+if (!LIVE && (!DIST || !existsSync(DIST))) {
+  console.error("need --dist pointing at the built directory, or --live <url> to check a running site");
   process.exit(2);
 }
 
@@ -83,6 +84,19 @@ const APP_STATIC = [
   { path: "/manifest.webmanifest", marker: "MintKash" },
 ];
 
+// Worker-rendered pages, checked the same way when the target is a running site: each must answer and
+// carry a string that only that page has.
+const APP_LIVE_ROUTES = [
+  { path: "/signup", marker: "تسجيل الدخول" },
+  { path: "/terms", marker: "شروط الاستخدام" },
+  { path: "/privacy", marker: "سياسة الخصوصية" },
+  { path: "/points", marker: "MintKash" },
+  { path: "/sw.js", marker: "self" },
+];
+
+// Routes that must not be readable without a session: the games are the paid product.
+const APP_LIVE_GATED = ["/game/reaction.html", "/game/motaharrak.html"];
+
 // The marketing site is static: every route is a file, and each one has to carry its own content.
 const SITE_ROUTES = [
   { path: "/", file: "index.html", marker: "MintKash" },
@@ -116,6 +130,43 @@ async function serveDist(dir) {
 }
 
 async function main() {
+  if (LIVE) {
+    // Pointing the guard at the real thing: the same rule, with no local directory involved.
+    console.log(`verifying what ${LIVE} actually serves`);
+    const routes = KIND === "site"
+      ? (ROUTES_FILE ? JSON.parse(await readFile(ROUTES_FILE, "utf8")) : SITE_ROUTES)
+      : APP_LIVE_ROUTES;
+    for (const r of routes) {
+      let res, body;
+      try {
+        res = await fetch(LIVE + r.path, { redirect: "follow", headers: { "user-agent": "MintKashVerify/1.0" } });
+        body = await res.text();
+      } catch (e) {
+        check(`${r.path} answers`, false, String((e && e.message) || e));
+        continue;
+      }
+      const ok = res.status === 200 && body.length > 400 && body.includes(r.marker);
+      check(`${r.path} answers 200 with its own content`, ok,
+        `status ${res.status}, ${body.length} bytes, marker ${JSON.stringify(r.marker)} ${body.includes(r.marker) ? "found" : "MISSING"}`);
+    }
+    for (const path of KIND === "site" ? [] : APP_LIVE_GATED) {
+      let res, body;
+      try {
+        res = await fetch(LIVE + path, { redirect: "follow", headers: { "user-agent": "MintKashVerify/1.0" } });
+        body = await res.text();
+      } catch (e) {
+        check(`${path} is gated`, false, String((e && e.message) || e));
+        continue;
+      }
+      const bounced = /\/signup(\?|$)/.test(res.url) && body.includes("تسجيل الدخول");
+      check(`${path} is gated without a session`, bounced, `ended at ${res.url}`);
+    }
+
+    console.log(`\n${checks - failures}/${checks} live checks passed`);
+    if (failures) { console.log("\nThe live site is not serving what it claims."); process.exit(1); }
+    return;
+  }
+
   console.log(`verifying the ${KIND} artifact at ${DIST}`);
 
   if (KIND === "site") {

@@ -64,11 +64,33 @@ build_dist() {
     --exclude 'db' --exclude 'deploy.sh' --exclude 'README.md' --exclude 'LICENSE' --exclude '*.tar.gz' \
     ./ "$DIST"/
   echo "shipping $(find "$DIST" -type f | wc -l | tr -d ' ') files"
+  verify_artifact "$DIST" app
 }
 
-deploy_one() { # project branch
-  local project="$1" branch="$2"
-  npx --yes wrangler@3 pages deploy "$DIST" \
+# Nothing leaves for Cloudflare that has not been served and checked first. A 200 is not proof: a
+# deploy that answers 200 with the wrong page is the failure this catches. The stamp it leaves is
+# what deploy_one demands, so an upload cannot happen without it.
+#
+# Any new project the gate deploys calls this on its own built directory before uploading:
+#   verify_artifact "$SITE_DIST" site
+verify_artifact() { # dist kind
+  local dist="$1" kind="${2:-app}"
+  say "verifying the $kind artifact before it goes live"
+  if ! node scripts/verify-artifact.mjs --dist "$dist" --kind "$kind"; then
+    red "the $kind artifact does not serve what it claims. Nothing was uploaded."
+    exit 1
+  fi
+  : > "$dist.verified"
+}
+
+deploy_one() { # project branch [dist] [kind]
+  local project="$1" branch="$2" dist="${3:-$DIST}" kind="${4:-app}"
+  if [ ! -f "$dist.verified" ]; then
+    red "refusing to upload $dist: it was never verified."
+    red "Call:  verify_artifact \"$dist\" $kind"
+    exit 1
+  fi
+  npx --yes wrangler@3 pages deploy "$dist" \
     --project-name="$project" \
     --branch="$branch" \
     --commit-hash="$COMMIT" \
