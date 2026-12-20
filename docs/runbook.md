@@ -3,6 +3,24 @@
 Everything here is built, deployed and tested as of 2026-12-20. If you are reading this because
 something broke, jump to [Alerts](#alerts) or [Rollback](#rollback).
 
+## Money leaves the balance when it is paid, not when it is requested
+
+A payout is "open" from the moment the user asks until a human pays it or it fails, and `available` is
+`total - open`. That means a requested payout stops being spendable immediately, and a **paid** payout
+writes one ledger row: `delta = -amount`, `kind = 'withdraw'`, `ref = 'wd:<withdrawal id>'`, in the same
+batch as the status change. The ref is keyed on the withdrawal id rather than the human-typed reference,
+and a partial unique index on `ledger.ref where kind='withdraw'` makes it idempotent, so a double click in
+`/admin` cannot debit twice.
+
+This was missing until 2026-12-20. Without it a user who was paid saw the full balance come back and could
+request the same money again every 24 hours until the monthly cap, the ledger could not explain a payout,
+`outstandingPiasters` overstated the liability by everything ever paid, and a reversal after a payout
+clawed back from money that had already left. If you ever see a `paid` withdrawal with no matching
+`withdraw` ledger row, that is the bug coming back.
+
+The gate needs `STAGING_ADMIN_TOKEN` to prove this: it marks a payout paid the way a human does, checks
+that total and available both fall by the amount, clicks a second time and checks nothing moves.
+
 ## The gate also checks the login-code caps
 
 `./deploy.sh` deploys the same commit to a preview branch of the staging project (`caps-check`) before
