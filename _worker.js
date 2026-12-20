@@ -2141,6 +2141,18 @@ async function handleHealth(env) {
     out.lastPostbackAt = (ev && ev.t) || null;
     out.lastCreditAt = (cr && cr.t) || null;
     out.counts = { users: c.users || 0, surveys: c.surveys || 0, openPayouts: c.openPayouts || 0 };
+    try {
+      const since = new Date(Date.now() - 24 * 3600_000).toISOString();
+      const r = await env.DB.prepare(
+        "SELECT name, COUNT(*) AS c FROM events WHERE name LIKE 'tr_postback%' AND created_at >= ? GROUP BY name"
+      ).bind(since).all();
+      const tally = {};
+      for (const row of (r.results || [])) {
+        const key = row.name === "tr_postback_raw" ? "received" : row.name.replace("tr_postback_", "");
+        tally[key] = row.c;
+      }
+      out.tr24h = tally;
+    } catch (_) {}
     out.ok = true;
   } catch (err) {
     out.db.error = String((err && err.message) || err);
@@ -2236,32 +2248,72 @@ async function handleTrPostback(env, request, url) {
   const reward = Number(q.get("reward") || 0);
   const partnerId = (q.get("partner_id") || "").trim();
   const isDebug = q.get("debug") === "true";
-  const check = await trVerifyHash(env, url.toString());
+  const at = nowIso();
 
+  // The raw call is recorded before any decision, because this row is the only thing that can
+  // answer "I finished a survey and got nothing" a week later.
+  await logEvent(env, null, "tr_postback_raw", {
+    at,
+    method: request.method,
+    url: url.toString().slice(0, 1200),
+    query: Object.fromEntries([...q.entries()].map(([k, v]) => [k, String(v).slice(0, 200)])),
+    ua: (request.headers.get("User-Agent") || "").slice(0, 200),
+    ip: request.headers.get("CF-Connecting-IP") || null,
+    country: request.headers.get("CF-IPCountry") || null,
+  });
+  // Every call ends in exactly one of these, so a day with traffic and no credits is countable.
+  const decide = (decision, extra) =>
+    logEvent(env, null, "tr_postback_" + decision,
+      Object.assign({ at, transaction_id: transactionId || null, reward, partner_id: partnerId || null }, extra || {}));
+
+  const check = await trVerifyHash(env, url.toString());
   try {
     console.log("tr_postback " + JSON.stringify({
       ua: request.headers.get("User-Agent") || "", ip: request.headers.get("CF-Connecting-IP") || "",
       tx: transactionId, reward, hash_ok: check.ok, variant: check.variant, debug: isDebug,
     }));
   } catch (_) {}
-  await logEvent(env, null, "tr_postback", {
-    transaction_id: transactionId, reward, partner_id: partnerId, debug: isDebug,
-    hash_ok: check.ok, hash_variant: check.variant, currency: q.get("currency") || null,
-  });
 
-  if (!env.TR_SECRET_KEY) return json({ ok: false, error: "not_configured" }, 503);
-  if (!check.ok) return json({ ok: false, error: "bad_hash", variant: check.variant }, 403);
-  if (isDebug) return json({ ok: true, ignored: "debug" });
+  if (!env.TR_SECRET_KEY) {
+    await decide("rejected", { reason: "not_configured" });
+    return json({ ok: false, error: "not_configured" }, 503);
+  }
+  if (!check.ok) {
+    await decide("rejected", { reason: "bad_hash", variant: check.variant });
+    return json({ ok: false, error: "bad_hash", variant: check.variant }, 403);
+  }
+  if (isDebug) {
+    await decide("debug");
+    return json({ ok: true, ignored: "debug" });
+  }
   if (!transactionId) {
     // No id means we cannot credit or dedupe it, but it must not vanish: record it so
     // reconciliation counts it.
     await env.DB.prepare("INSERT INTO tr_orphans(transaction_id,reward,partner_id,payload,reason,created_at) VALUES(NULL,?,?,?,?,?)")
       .bind(reward, partnerId || null, url.toString().slice(0, 500), "missing_transaction_id", nowIso()).run();
-    await logEvent(env, null, "tr_postback_rejected", { reason: "missing_transaction_id", reward });
+    await decide("rejected", { reason: "missing_transaction_id" });
     return json({ ok: false, error: "missing_transaction_id" }, 400);
   }
-  if (partnerId && String(partnerId) !== String(env.TR_PARTNER_ID || "26329")) return json({ ok: false, error: "bad_partner" }, 403);
-  if (!Number.isFinite(reward) || reward <= 0) return json({ ok: true, ignored: "no_reward" });
+  if (partnerId && String(partnerId) !== String(env.TR_PARTNER_ID || "26329")) {
+    await decide("rejected", { reason: "bad_partner" });
+    return json({ ok: false, error: "bad_partner" }, 403);
+  }
+  if (!Number.isFinite(reward) || reward <= 0) {
+    await decide("zero");
+    return json({ ok: true, ignored: "no_reward" });
+  }
+
+  // A signed call this large is a bug at the network or a leaked key, not a survey. Park it for a
+  // human and never credit it. Both ceilings are PROVISIONAL: they are guesses until TheoremReach
+  // gives a real Egyptian CPI, and they reject rather than clamp because a clamped credit is a
+  // number nobody can explain afterwards. TR_MAX_POINTS / TR_DAILY_POINTS_CAP override them.
+  const maxPoints = Number(env.TR_MAX_POINTS || 5000);
+  if (Number.isFinite(maxPoints) && maxPoints > 0 && reward > maxPoints) {
+    await env.DB.prepare("INSERT INTO tr_orphans(transaction_id,reward,partner_id,payload,reason,created_at) VALUES(?,?,?,?,?,?)")
+      .bind(transactionId, reward, partnerId || null, url.toString().slice(0, 500), "over_cap", nowIso()).run();
+    await decide("over_cap", { cap: maxPoints });
+    return json({ ok: true, status: "over_cap", points: reward, cap: maxPoints });
+  }
 
   await ensureSchema(env.DB);
   const session = await env.DB.prepare("SELECT * FROM tr_sessions WHERE transaction_id=?").bind(transactionId).first();
@@ -2280,16 +2332,46 @@ async function handleTrPostback(env, request, url) {
     // Nobody to credit: keep the transaction so a human can place it, never a bare 200.
     await env.DB.prepare("INSERT INTO tr_orphans(transaction_id,reward,partner_id,payload,created_at) VALUES(?,?,?,?,?)")
       .bind(transactionId, reward, partnerId || null, url.toString().slice(0, 500), nowIso()).run();
-    await logEvent(env, null, "tr_orphan", { transaction_id: transactionId, reward });
+    await decide("orphan");
     return json({ ok: true, status: "orphan_queued", points: reward });
   }
 
+  // Per-user daily ceiling, same rule: reject and log, never clamp.
+  const dailyCap = Number(env.TR_DAILY_POINTS_CAP || 20000);
+  if (Number.isFinite(dailyCap) && dailyCap > 0) {
+    const since = new Date(Date.now() - 24 * 3600_000).toISOString();
+    const got = await env.DB.prepare("SELECT COALESCE(SUM(amount),0) AS s FROM surveys WHERE user_id=? AND created_at >= ?")
+      .bind(creditUser, since).first();
+    const pointsToday = Math.round(Number((got && got.s) || 0) / PIASTERS_PER_POINT);
+    if (pointsToday + reward > dailyCap) {
+      await env.DB.prepare("INSERT INTO tr_orphans(transaction_id,reward,partner_id,payload,reason,created_at) VALUES(?,?,?,?,?,?)")
+        .bind(transactionId, reward, partnerId || null, url.toString().slice(0, 500), "over_daily_cap", nowIso()).run();
+      await decide("over_daily_cap", { user_id: creditUser, points_today: pointsToday, cap: dailyCap });
+      return json({ ok: true, status: "over_daily_cap", points: reward, cap: dailyCap });
+    }
+  }
+
   try { console.log("tr_credit " + JSON.stringify({ uid: creditUser, tx: transactionId, reward, unmatched })); } catch (_) {}
-  const result = await creditSurvey(env, creditUser, "theoremreach", transactionId, reward);
+  let result;
+  try {
+    result = await creditSurvey(env, creditUser, "theoremreach", transactionId, reward);
+  } catch (err) {
+    // Two identical calls landing together: the UNIQUE index stopped the second credit, so answer
+    // the way a retry expects instead of a 500.
+    if (/UNIQUE/i.test(String((err && err.message) || err))) {
+      await decide("duplicate", { race: true });
+      return json({ ok: true, status: "duplicate", points: reward });
+    }
+    await decide("error", { detail: String((err && err.message) || err).slice(0, 200) });
+    throw err;
+  }
   if (result.credited) {
     if (session) await env.DB.prepare("UPDATE tr_sessions SET credited_at=? WHERE transaction_id=?").bind(nowIso(), transactionId).run();
     if (unmatched) await logEvent(env, creditUser, "credit_without_session", { transaction_id: transactionId, reward });
+    await decide("credited", { user_id: creditUser, unmatched });
     await notify(env, creditUser, { kind: "survey", title: "نقاط الاستبيان وصلت", body: `+${reward} نقطة في رصيدك.`, href: "/balance" });
+  } else {
+    await decide(result.blocked ? "blocked" : "duplicate", { user_id: creditUser });
   }
   return json({ ok: true, status: result.blocked ? "blocked" : (result.duplicate ? "duplicate" : "credited"), points: reward, unmatched });
 }
