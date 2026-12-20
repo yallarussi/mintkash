@@ -183,7 +183,15 @@ async function main() {
   console.log(`commit under test: ${EXPECT_COMMIT || "(not pinned)"}\n`);
 
   section("health");
-  const h = await req("GET", "/api/health");
+  let h = await req("GET", "/api/health");
+  // Cloudflare serves a fresh deployment from some edges before others, so a single read straight after
+  // a deploy can still show the previous commit. Wait it out rather than failing a good deploy on a race.
+  if (EXPECT_COMMIT && !(h.json && h.json.commit === EXPECT_COMMIT)) {
+    for (let i = 0; i < 6 && !(h.json && h.json.commit === EXPECT_COMMIT); i++) {
+      await sleep(3000);
+      h = await req("GET", "/api/health");
+    }
+  }
   check("health returns 200", h.status === 200, `status ${h.status}`);
   check("health reports ok", !!(h.json && h.json.ok), JSON.stringify(h.json).slice(0, 200));
   check("health reports the database reachable", !!(h.json && h.json.db && h.json.db.ok), JSON.stringify(h.json && h.json.db));
