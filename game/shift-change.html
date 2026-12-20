@@ -198,6 +198,8 @@ html[dir="rtl"] *{letter-spacing:normal !important}
   .overlay{position:absolute;inset:0;display:none;align-items:center;justify-content:center;flex-direction:column;
      background:rgba(8,12,20,.86);z-index:20;text-align:center;padding:6%}
   .overlay.show{display:flex}
+  /* لما الجولة تخلص، طبقة اللعب تختفي من ورا الشاشة الأخيرة: مفيش نص اللاعب تحتها */
+  body.over #guestWrap,body.over #timerBar,body.over #answers,body.over #hud{visibility:hidden}
   .big{font-size:7vmin;font-weight:900;letter-spacing:-1px;margin:0}
   .sub{font-size:2.8vmin;opacity:.8;margin:1.4vmin 0 0}
   .btn{margin-top:4vmin;padding:2.2vmin 5vmin;border-radius:99px;border:0;font-size:3vmin;font-weight:800;
@@ -640,6 +642,7 @@ var CG = (function () {
 
   function start(){
     document.body.classList.add('playing');
+    document.body.classList.remove('over');
     state.running = true;
     state.lives = 3; state.score = 0; state.streak = 0; state.served = 0; state.round = 0;
     resetHud(); updateHearts();
@@ -652,6 +655,7 @@ var CG = (function () {
 
   function gameOver(){
     document.body.classList.remove('playing');
+    document.body.classList.add('over');
     state.running = false;
     cancelAnimationFrame(state.raf);
     clearHint();

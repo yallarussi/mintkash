@@ -852,9 +852,9 @@ const GAME_BOOT_JS = `
 const GAMES = {
   motaharrak:   { title: "متحركش", desc: "حط صباعك على الشاشة وثبّت. أي حركة تخسرك الجولة.", max: 300000, minScore: 10000, minElapsed: 0, unit: "ثانية", scale: 1000, ready: true },
   reaction:     { title: "رد فعل", desc: "دوس على الهدف بأسرع ما تقدر قبل ما يختفي. 30 ثانية.", max: 80, minScore: 8, minElapsed: 24000, unit: "هدف", scale: 1, ready: true },
-  "shift-change": { title: "Shift Change", desc: "قدّم الطلبات للزبائن صح قبل ما الوقت يخلص.", max: 500, minScore: 0, minElapsed: 45000, claimAfter: 45, unit: "طلب", scale: 1, ready: true, enOnly: true },
-  snareway:     { title: "Snareway", desc: "اجري واتفادى الفخاخ، وكمّل أطول مسافة.", max: 100000, minScore: 0, minElapsed: 45000, claimAfter: 45, unit: "متر", scale: 1, ready: true, enOnly: true },
-  "full-tray":  { title: "Full Tray", desc: "شيل الصينية ووصّل الأوردرات من غير ما تقع.", max: 500, minScore: 0, minElapsed: 45000, claimAfter: 45, unit: "طلب", scale: 1, ready: true, enOnly: true },
+  "shift-change": { title: "Shift Change", desc: "قدّم الطلبات للزبائن صح قبل ما الوقت يخلص.", max: 500, minScore: 0, minElapsed: 45000, claimAfter: 45, unit: "طلب", scale: 1, ready: true },
+  snareway:     { title: "Snareway", desc: "اجري واتفادى الفخاخ، وكمّل أطول مسافة.", max: 100000, minScore: 0, minElapsed: 45000, claimAfter: 45, unit: "متر", scale: 1, ready: true },
+  "full-tray":  { title: "Full Tray", desc: "شيل الصينية ووصّل الأوردرات من غير ما تقع.", max: 500, minScore: 0, minElapsed: 45000, claimAfter: 45, unit: "طلب", scale: 1, ready: true },
   memory:       { title: "ذاكرة", desc: "اقلِب الكروت وافتكر مكان الأزواج.", max: 40, minScore: 3, minElapsed: 24000, unit: "زوج", scale: 1, ready: false },
   math:         { title: "حساب سريع", desc: "جاوب على أكبر عدد من العمليات في 30 ثانية.", max: 60, minScore: 5, minElapsed: 24000, unit: "إجابة", scale: 1, ready: false },
   precision:    { title: "دقة", desc: "وقّف المؤشر جوه المنطقة الصح.", max: 60, minScore: 5, minElapsed: 24000, unit: "ضربة", scale: 1, ready: false },

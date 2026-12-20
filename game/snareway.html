@@ -2,6 +2,222 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+
+<script id="mk-l10n">
+/* ------------------------------------------------------------------
+   MintKash localisation layer.
+   One file, two languages. The dictionary below is the only place Arabic
+   lives; every English string stays in the markup and in the game code.
+   Language comes from window.MK_GAME.lang (set by the worker), or ?lang=
+   when the file is opened directly. Arabic sets lang/dir on <html>.
+   ------------------------------------------------------------------ */
+(function(){
+  var D = {
+    "Snareway": "سنيرواي",
+    "SNARE": "سنير",
+    "WAY": "واي",
+    "Build it. Then survive it.": "ابنيه. وبعدين اعيشه.",
+    "Play": "العب",
+    "Pass & play · 2 players": "العبوا اتنين · موبايل واحد",
+    "Build a course": "ابني مسار",
+    "Drag to steer · four courses against the clock": "اسحب عشان تسوق · أربع مسارات على الوقت",
+    "BEST --:--.--": "أفضل --:--.--",
+    "BEST": "أفضل",
+    "TIME": "الوقت",
+    "FINISHED": "خلصت",
+    "CLEAR": "عدّيتها",
+    "Next course": "المسار اللي بعده",
+    "See your run": "شوف الجولة",
+    "RUN COMPLETE": "الجولة خلصت",
+    "Run it again": "العبها تاني",
+    "Build": "ابني",
+    "Copy link": "انسخ اللينك",
+    "CRASHED": "اتخبطت",
+    "TAP TO RETRY": "دوس تحاول تاني",
+    "PAUSED": "موقوف",
+    "Resume": "كمّل",
+    "Restart course": "ابدأ المسار من الأول",
+    "Main menu": "القائمة",
+    "BUILD A COURSE": "ابني مسار",
+    "Tap the course to place a trap. Tap a trap to remove it.": "دوس على المسار تحط فخ. دوس على الفخ تشيله.",
+    "Test run": "جربها",
+    "Share": "شارك",
+    "PASS THE PHONE": "اسلّم الموبايل",
+    "Your friend built a course for you. Survive it.": "صاحبك بنى لك مسار. اعيشه.",
+    "I'm ready": "أنا جاهز",
+    "SURVIVED": "عيشتها",
+    "Next round": "الجولة اللي بعدها",
+    "A COURSE WAS SENT TO YOU": "واحد بعتلك مسار",
+    "SOMEONE BUILT THIS": "حد تاني بناه",
+    "Run it": "العبها",
+    "SHARE THIS COURSE": "شارك المسار ده",
+    "LINK READY": "اللينك جاهز",
+    "Anyone who opens this link plays your course.": "أي حد يفتح اللينك ده بيلعب مسارك.",
+    "Done": "تم",
+    "TEST RUN": "تجربة",
+    "COURSE CLEAR": "المسار خلص",
+    "READY TO SHARE": "جاهز تشاركه",
+    "Looks survivable. Share it and see.": "شكله ينفع. شاركه وشوف.",
+    "Back to building": "ارجع للبناء",
+    "NEW BEST": "أفضل نتيجة",
+    "One down. Next one is faster.": "واحد خلص. اللي بعده أسرع.",
+    "Last course. Finish the run.": "آخر مسار. كمّل الجولة.",
+    "ALL GOLD": "كله دهبي",
+    "SHARED COURSE": "مسار متشارك",
+    "YOU SURVIVED": "عيشتها",
+    "BEAT IT": "عديتها",
+    "Think you can build a nastier one?": "تقدر تبني واحد أصعب؟",
+    "Build your own": "ابني مسارك",
+    "TRAPPED": "اتفخخت",
+    "Spikes": "شوك",
+    "Laser": "ليزر",
+    "Crusher": "سحّاقة",
+    "Dark": "ضلمة",
+    "Coin": "عملة",
+    "Drag": "اسحب",
+    "anywhere to steer": "في أي حتة عشان تسوق",
+    "Practice stretch:": "تمرين:",
+    "nothing can kill you": "مفيش حاجة تقتلك",
+    "here.": "هنا.",
+    "Find the": "دوّر على",
+    "gap": "الفرجة",
+    "in the spikes.": "بين الشوك.",
+    "Gold coins are": "العملات الدهبي",
+    "fake": "مزيفة",
+    "They cost you time.": "وبتضيع وقتك.",
+    "You get one": "عندك",
+    "checkpoint": "نقطة حفظ",
+    "on this course.": "واحدة في المسار ده.",
+    "Real traps": "فخاخ حقيقية",
+    "from here. Go.": "من هنا. يلا.",
+    "Faster now. Watch the": "أسرع دلوقتي. خد بالك من",
+    "sliding gaps.": "الفرج المتحركة.",
+    "Everything at once.": "كل حاجة مع بعض.",
+    "Good luck.": "حظ سعيد.",
+    "Longest one.": "أطول واحد.",
+    "Stay calm.": "اهدى.",
+    "REAL TRAPS": "فخاخ حقيقية",
+    "FINISH": "الوصول",
+    "Copied": "اتنسخ",
+    "Copy failed": "النسخ فشل",
+    "Link copied": "اللينك اتنسخ"
+  };
+  var R = [
+    [new RegExp("^COURSE (\\d+) \u00b7 WARM UP$"), "مسار $1 · إحماء"],
+    [new RegExp("^COURSE (\\d+) \u00b7 NEON DRIFT$"), "مسار $1 · نيون دريفت"],
+    [new RegExp("^COURSE (\\d+) \u00b7 THE GAUNTLET$"), "مسار $1 · المشوار الصعب"],
+    [new RegExp("^COURSE (\\d+) \u00b7 OVERTIME$"), "مسار $1 · وقت إضافي"],
+    [new RegExp("^COURSE (\\d+) \u00b7 (.+)$"), "مسار $1 · $2"],
+    [new RegExp("^COURSE (\\d+) / (\\d+)$"), "مسار $1 من $2"],
+    [new RegExp("^COURSE (\\d+)$"), "مسار $1"],
+    [new RegExp("^BEST (.+)$"), "أفضل $1"],
+    [new RegExp("^(\\d+) TRAPS$"), "$1 فخ"],
+    [new RegExp("^(\\d+) / (\\d+) GOLD$"), "$1 من $2 دهبي"],
+    [new RegExp("^ROUND (\\d+) \u00b7 PASS THE PHONE$"), "جولة $1 · اسلّم الموبايل"],
+    [new RegExp("^ROUND (\\d+)$"), "جولة $1"],
+    [new RegExp("^(?:PLAYER|Player) (\\d+)$"), "لاعب $1"],
+    [new RegExp("^You made it (\\d+)% of the way\\.$"), "وصلت $1% من المسافة."],
+    [new RegExp("^Your friend built a course with (\\d+) traps\\. Survive it\\.$"), "صاحبك بنى مسار فيه $1 فخ. اعيشه."],
+    [new RegExp("^(\\d+) traps, built by someone\\. Survive it\\.$"), "$1 فخ، حد تاني بناه. اعيشه."],
+    [new RegExp("^(\\d+) traps\\. Survive it\\.$"), "$1 فخ. اعيشه."],
+    [new RegExp("^Player (\\d+) made it in (.+)\\. Point to player (\\d+)\\.$"), "لاعب $1 وصل في $2. اسلّم لـ لاعب $3."],
+    [new RegExp("^Player (\\d+)'s course got them at (\\d+)%\\. Point to player (\\d+)\\.$"), "مسار لاعب $1 وقّفه عند $2%. اسلّم لـ لاعب $3."]
+  ];
+  var C = {};
+  var _lang = null;
+  function lang(){
+    if (_lang) return _lang;
+    var m = (location.search || '').match(/[?&]lang=(ar|en)/);
+    if (m) { _lang = m[1]; return _lang; }
+    var g = window.MK_GAME || {};
+    _lang = (g.lang === 'en') ? 'en' : 'ar';
+    return _lang;
+  }
+  function tr(s){
+    if (typeof s !== 'string') return s;
+    if (lang() !== 'ar') return s;
+    if (C.hasOwnProperty(s)) return C[s];
+    var t = s.trim(), out = s;
+    if (!t) { C[s] = s; return s; }
+    if (Object.prototype.hasOwnProperty.call(D, t)) out = s.replace(t, D[t]);
+    else {
+      for (var i = 0; i < R.length; i++) {
+        if (R[i][0].test(t)) { out = s.replace(t, t.replace(R[i][0], R[i][1])); break; }
+      }
+    }
+    C[s] = out;
+    return out;
+  }
+  window.MK_T = tr;
+  try {
+    var p = CanvasRenderingContext2D.prototype, f = p.fillText, g = p.strokeText;
+    p.fillText = function(t, x, y, w){ return f.call(this, tr(String(t)), x, y, w); };
+    p.strokeText = function(t, x, y, w){ return g.call(this, tr(String(t)), x, y, w); };
+  } catch (e) {}
+  function attrs(el){
+    var A = ['placeholder', 'title', 'aria-label', 'alt'];
+    for (var i = 0; i < A.length; i++) {
+      var v = el.getAttribute && el.getAttribute(A[i]);
+      if (!v) continue;
+      var t = tr(v);
+      if (t !== v) el.setAttribute(A[i], t);
+    }
+  }
+  function walk(root){
+    if (!root) return;
+    if (root.nodeType === 3) { var v = tr(root.nodeValue); if (v !== root.nodeValue) root.nodeValue = v; return; }
+    if (root.nodeType !== 1) return;
+    var w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, null), n, hits = [];
+    while ((n = w.nextNode())) { var t = tr(n.nodeValue); if (t !== n.nodeValue) hits.push([n, t]); }
+    for (var i = 0; i < hits.length; i++) hits[i][0].nodeValue = hits[i][1];
+    attrs(root);
+    if (root.querySelectorAll) {
+      var els = root.querySelectorAll('[placeholder],[title],[aria-label],[alt]');
+      for (var j = 0; j < els.length; j++) attrs(els[j]);
+    }
+  }
+  function boot(){
+    if (lang() !== 'ar') return;
+    document.documentElement.lang = 'ar';
+    document.documentElement.dir = 'rtl';
+    document.title = tr(document.title);
+    walk(document.body);
+    var mo = new MutationObserver(function(ms){
+      for (var i = 0; i < ms.length; i++) {
+        var m = ms[i];
+        if (m.type === 'characterData') { var v = tr(m.target.nodeValue); if (v !== m.target.nodeValue) m.target.nodeValue = v; }
+        else { for (var k = 0; k < m.addedNodes.length; k++) walk(m.addedNodes[k]); }
+      }
+    });
+    mo.observe(document.body, { subtree: true, childList: true, characterData: true });
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
+  else boot();
+})();
+</script>
+
+<style id="mk-l10n-css">
+html[dir="rtl"] body,html[dir="rtl"] button,html[dir="rtl"] input,html[dir="rtl"] .btn{
+  font-family:'Cairo','Noto Sans Arabic','Noto Sans Arabic UI',system-ui,-apple-system,'Segoe UI',sans-serif}
+html[dir="rtl"] *{letter-spacing:normal !important}
+</style>
+
+<style id="mk-l10n-extra">
+
+html[dir="rtl"] .logo,html[dir="rtl"] #hudTrack,html[dir="rtl"] .kick{letter-spacing:normal}
+
+</style>
+<style id="mk-l10n-css">
+html[dir="rtl"] body,html[dir="rtl"] button,html[dir="rtl"] input,html[dir="rtl"] .btn{
+  font-family:'Cairo','Noto Sans Arabic','Noto Sans Arabic UI',system-ui,-apple-system,'Segoe UI',sans-serif}
+html[dir="rtl"] *{letter-spacing:normal !important}
+</style>
+
+<style id="mk-l10n-extra">
+
+html[dir="rtl"] .logo,html[dir="rtl"] #hudTrack,html[dir="rtl"] .kick{letter-spacing:normal}
+
+</style>
 <title>Snareway</title>
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,minimum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="theme-color" content="#070a14">
