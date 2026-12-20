@@ -107,7 +107,9 @@ deploy_one() { # project branch [dist] [kind]
 # and _headers is configuration, never served. This is the check that makes "the tree and the live
 # output disagree" impossible to ship: a disagreement is a failed deploy, not a quiet drift.
 site_parity() { # base-url label
-  local base="$1" label="$2" f url code want got bad=0 n=0
+  local base="$1" label="$2" f url sep code want got bad=0 n=0 ts
+  ts=$(date +%s)   # /assets/* is cached immutable for a year, so ask with a fresh query: check the
+                   # deployment, not the edge's copy of the last one.
   for f in $(cd "$SITE_DIST" && find . -type f | sed 's|^\./||' | sort); do
     [ "$f" = "_headers" ] && continue
     case "$f" in
@@ -115,7 +117,8 @@ site_parity() { # base-url label
       */index.html) url="$base/${f%/index.html}/" ;;
       *)            url="$base/$f" ;;
     esac
-    code=$(curl -sL -o /tmp/site-parity.$$ -w '%{http_code}' "$url")
+    sep='?'; case "$url" in *\?*) sep='&' ;; esac
+    code=$(curl -sL -o /tmp/site-parity.$$ -w '%{http_code}' "$url${sep}verify=$ts")
     want=$(sha256sum "$SITE_DIST/$f" | cut -d' ' -f1)
     got=$(sha256sum /tmp/site-parity.$$ | cut -d' ' -f1)
     n=$((n+1))

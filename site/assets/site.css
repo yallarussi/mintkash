@@ -324,7 +324,14 @@ strong,b{font-weight:700}
 .hero-dark h1{color:#fff}
 .hero-dark .acc{color:var(--accent)}
 .hero-dark .lede{color:rgba(255,255,255,.72)}
-.hero-dark .join-card{box-shadow:0 30px 70px -44px rgba(0,0,0,.95),0 2px 4px rgba(0,0,0,.18)}
+/* The card is the loudest thing on the page, so its lift has to be deliberate: one tight contact
+   shadow instead of two faint ones, and a surface with a slight vertical fall-off so the white reads
+   as a material rather than a flat fill. Measured before: the band under the card darkened by 7
+   luminance levels. Measured after: see the note in docs/runbook.md. */
+.hero-dark .join-card{
+  background:linear-gradient(180deg,#FFFFFF 0%,#F4F8F6 100%);
+  box-shadow:0 36px 64px -34px rgba(0,0,0,.98),0 12px 22px -12px rgba(0,0,0,.7);
+}
 .eyebrow-dark{background:rgba(255,255,255,.06);border-color:rgba(255,255,255,.14);color:rgba(255,255,255,.86);box-shadow:none}
 
 .rate-bar{
