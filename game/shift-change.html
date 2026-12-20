@@ -1,0 +1,557 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Shift Change</title>
+<style>
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;height:100%;overflow:hidden;background:#0d1117;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#fff}
+  #stage{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:
+     radial-gradient(120% 90% at 50% 0%,#1b2a41 0%,#0d1117 60%)}
+  #frame{position:relative;width:min(100vw,calc(100vh*16/9));height:min(100vh,calc(100vw*9/16));overflow:hidden;
+     background:linear-gradient(180deg,#101a2b 0%,#0b1220 100%);border-radius:6px}
+  /* lobby backdrop */
+  .wall{position:absolute;left:0;right:0;top:0;height:62%;
+     background:linear-gradient(180deg,#16233a,#101a2b)}
+  .desk{position:absolute;left:0;right:0;top:62%;height:38%;
+     background:linear-gradient(180deg,#3a2a1c,#241a12)}
+  .desk:after{content:"";position:absolute;left:0;right:0;top:0;height:6%;background:#6b4c2f}
+  .lamp{position:absolute;left:50%;top:-8%;width:46%;height:40%;transform:translateX(-50%);
+     background:radial-gradient(closest-side,rgba(255,214,140,.20),rgba(255,214,140,0));pointer-events:none}
+  /* HUD */
+  #hud{position:absolute;left:0;right:0;top:0;padding:2.2% 3%;display:flex;align-items:center;gap:2%;z-index:5}
+  #lives{display:flex;gap:6px}
+  .heart{width:3.2vmin;height:3.2vmin;max-width:26px;max-height:26px;border-radius:50%;
+     background:#ff5d5d;box-shadow:0 0 12px rgba(255,93,93,.6);transition:transform .15s,opacity .3s}
+  .heart.gone{opacity:.18;transform:scale(.75);box-shadow:none;background:#5a2a2a}
+  #score{margin-left:auto;font-weight:800;font-size:3.4vmin;letter-spacing:.5px;opacity:.95}
+  #streak{font-size:2.2vmin;opacity:.7;font-weight:700;margin-left:1.2vmin}
+  /* guest */
+  #guestWrap{position:absolute;left:50%;top:16%;transform:translateX(-50%);text-align:center;z-index:4;width:60%}
+  #guest{width:24vmin;height:24vmin;max-width:190px;max-height:190px;margin:0 auto;position:relative;
+     display:flex;align-items:center;justify-content:center;
+     background:rgba(255,255,255,.06);border-radius:50%;box-shadow:inset 0 0 0 2px rgba(255,255,255,.08)}
+  #guest svg{width:62%;height:62%}
+  #need{position:absolute;right:-6%;bottom:-4%;width:9vmin;height:9vmin;max-width:76px;max-height:76px;
+     background:#ffb340;border-radius:50%;display:flex;align-items:center;justify-content:center;
+     box-shadow:0 6px 18px rgba(255,179,64,.45)}
+  #need svg{width:60%;height:60%}
+  #ruWord{margin-top:1.8vmin;opacity:0;transition:opacity .25s;min-height:7vmin}
+  #ruWord.on{opacity:1}
+  #ruWord .ru{display:block;font-size:3.1vmin;font-weight:800;letter-spacing:.4px;color:#ffd28a;line-height:1.15}
+  #ruWord .en{display:block;font-size:2.3vmin;opacity:.55;margin-top:.5vmin;line-height:1.2}
+  /* timer */
+  #timerBar{position:absolute;left:50%;top:52%;transform:translateX(-50%);width:56%;height:1.6vmin;max-height:12px;
+     background:rgba(255,255,255,.10);border-radius:99px;overflow:hidden;z-index:4;opacity:0;transition:opacity .25s}
+  body.playing #timerBar{opacity:1}
+  #timerFill{height:100%;width:100%;background:linear-gradient(90deg,#57d98a,#9be36a);border-radius:99px}
+  #timerFill.warn{background:linear-gradient(90deg,#ff9f43,#ffd166)}
+  #timerFill.crit{background:linear-gradient(90deg,#ff4d4d,#ff7a7a)}
+  /* answers */
+  #answers{position:absolute;left:0;right:0;bottom:3.5%;display:flex;justify-content:center;gap:2.2%;padding:0 3%;z-index:6}
+  .ans{width:15vmin;height:15vmin;max-width:118px;max-height:118px;border-radius:22%;
+     background:linear-gradient(180deg,#22334d,#182539);border:2px solid rgba(255,255,255,.10);
+     display:flex;align-items:center;justify-content:center;cursor:pointer;user-select:none;
+     box-shadow:0 8px 20px rgba(0,0,0,.35);transition:transform .08s,border-color .12s,background .12s}
+  .ans svg{width:58%;height:58%;pointer-events:none}
+  .ans:active{transform:scale(.94)}
+  .ans.right{border-color:#57d98a;background:linear-gradient(180deg,#1f4d33,#153524)}
+  .ans.wrong{border-color:#ff5d5d;background:linear-gradient(180deg,#4d2020,#331515)}
+  .ans.dim{opacity:.35}
+  /* overlays */
+  .overlay{position:absolute;inset:0;display:none;align-items:center;justify-content:center;flex-direction:column;
+     background:rgba(8,12,20,.86);z-index:20;text-align:center;padding:6%}
+  .overlay.show{display:flex}
+  .big{font-size:7vmin;font-weight:900;letter-spacing:-1px;margin:0}
+  .sub{font-size:2.8vmin;opacity:.8;margin:1.4vmin 0 0}
+  .btn{margin-top:4vmin;padding:2.2vmin 5vmin;border-radius:99px;border:0;font-size:3vmin;font-weight:800;
+     background:#ffb340;color:#20160a;cursor:pointer;box-shadow:0 10px 24px rgba(255,179,64,.3)}
+  .btn.ghost{background:transparent;color:#fff;border:2px solid rgba(255,255,255,.25);box-shadow:none;margin-left:2vmin}
+  .hint{position:absolute;left:50%;bottom:20%;transform:translateX(-50%);font-size:2.6vmin;opacity:.85;
+     z-index:7;pointer-events:none;transition:opacity .3s}
+  .hand{position:absolute;width:6vmin;height:6vmin;z-index:8;pointer-events:none;
+     animation:tap 1.1s ease-in-out infinite}
+  @keyframes tap{0%,100%{transform:translateY(0) scale(1)}50%{transform:translateY(-1.2vmin) scale(.9)}}
+  .flash{position:absolute;inset:0;background:#ff5d5d;opacity:0;pointer-events:none;z-index:15;transition:opacity .18s}
+  .flash.on{opacity:.22}
+
+  /* portrait phones: fill the screen instead of letterboxing */
+  @media (max-aspect-ratio:1/1){
+    #frame{width:100vw;height:100vh;height:100dvh;border-radius:0}
+    #guestWrap{top:auto;bottom:49%}
+    #ruWord .ru{font-size:4.4vmin}
+    #ruWord .en{font-size:3.3vmin}
+    #guest{width:36vmin;height:36vmin;max-width:none;max-height:none}
+    #need{width:13vmin;height:13vmin;max-width:none;max-height:none}
+    #timerBar{top:auto;bottom:40%;width:84%;height:2.4vmin;max-height:none}
+    #answers{bottom:4%;flex-wrap:wrap;gap:2.4% 3%;padding:0 4%;justify-content:center}
+    .ans{width:20.5vw;height:20.5vw;max-width:none;max-height:none;border-radius:18%}
+    .big{font-size:10vmin}
+    .sub{font-size:3.6vmin;line-height:1.35;max-width:82%}
+    .btn{font-size:4.2vmin;padding:3vmin 7vmin;margin-top:5vmin}
+    #score{font-size:4.6vmin}
+    .heart{width:4.4vmin;height:4.4vmin}
+    .hint{font-size:3.8vmin;bottom:34%}
+  }
+
+</style>
+<!-- GameDistribution SDK: loaded once, in the head, before the game starts -->
+<script>
+  window.__gdQueue = [];
+  window.GD_OPTIONS = {
+    /* the only place the game id lives: paste the hash from the GD panel here */
+    "gameId": "GD_GAME_ID_PLACEHOLDER",
+    "onEvent": function (event) {
+      try {
+        if (window.__gdOnEvent) { window.__gdOnEvent(event); }
+        else { window.__gdQueue.push(event); }
+      } catch (e) {}
+    }
+  };
+  (function (d, s, id) {
+    var js, fjs = d.getElementsByTagName(s)[0];
+    if (d.getElementById(id)) { return; }
+    js = d.createElement(s);
+    js.id = id;
+    js.src = 'https://html5.api.gamedistribution.com/main.min.js';
+    fjs.parentNode.insertBefore(js, fjs);
+  }(document, 'script', 'gamedistribution-jssdk'));
+</script>
+</head>
+<body>
+<div id="stage"><div id="frame">
+  <div class="wall"></div><div class="lamp"></div><div class="desk"></div>
+
+  <div id="hud">
+    <div id="lives"></div>
+    <div id="score">0</div><div id="streak"></div>
+  </div>
+
+  <div id="guestWrap">
+    <div id="guest"></div>
+    <div id="ruWord"></div>
+  </div>
+  <div id="timerBar"><div id="timerFill"></div></div>
+  <div id="answers"></div>
+
+  <div class="overlay show" id="startScreen">
+    <h1 class="big">SHIFT CHANGE</h1>
+    <p class="sub">Guests ask with pictures. Tap the picture they want.</p>
+    <button class="btn" id="startBtn">Start shift</button>
+  </div>
+
+  <div class="overlay" id="overScreen">
+    <h1 class="big" id="finalScore">0</h1>
+    <p class="sub" id="finalLine">guests served</p>
+    <div><button class="btn" id="againBtn">New shift</button></div>
+  </div>
+
+  <div class="flash" id="flash"></div>
+</div></div>
+
+<script>
+(function(){
+  "use strict";
+
+/* ==================== GameDistribution SDK bridge =====================
+   Same surface as the CrazyGames bridge so the game code above and below is
+   untouched. GameDistribution is an ad network, not a platform: there is no
+   cloud save and no platform mute, so saves stay in localStorage and the
+   in-game sound toggle stays. Ads are only requested from a click, only
+   outside gameplay, and the game keeps working if the SDK never loads
+   (adblock, offline, opened straight from the file).
+   ==================================================================== */
+var CG = (function () {
+  var ready = false, sdkReady = false;
+  var muteFns = [], readyFns = [], pauseFns = [], log = [];
+  var adPending = null, adStarted = false, adNoStart = 0, adSafety = 0;
+
+  function note(t) {
+    try {
+      var t0 = (window.performance && performance.now) ? performance.now() : 0;
+      log.push(t + ' @' + Math.round(t0));
+      if (log.length > 60) log.shift();
+    } catch (e) {}
+  }
+  function sdk() {
+    try { return (typeof window.gdsdk !== 'undefined') ? window.gdsdk : null; } catch (e) { return null; }
+  }
+  function on() { return ready && sdkReady; }
+  function setMuted(m) { for (var i = 0; i < muteFns.length; i++) { try { muteFns[i](m); } catch (e) {} } }
+  function setPaused(p) { for (var i = 0; i < pauseFns.length; i++) { try { pauseFns[i](p); } catch (e) {} } }
+
+  function markReady() {
+    if (ready) return;
+    ready = true;
+    note('ready sdk=' + sdkReady);
+    var rf = readyFns; readyFns = [];
+    for (var i = 0; i < rf.length; i++) { try { rf[i](); } catch (e) {} }
+  }
+  function finishAd(why) {
+    clearTimeout(adNoStart); clearTimeout(adSafety);
+    var f = adPending; adPending = null; adStarted = false;
+    note('ad:' + why);
+    if (f) { try { f(why); } catch (e) {} }
+  }
+  function onEvent(event) {
+    var n = event && event.name;
+    if (!n) return;
+    note('gd:' + n);
+    if (n === 'SDK_READY') { sdkReady = true; markReady(); return; }
+    if (n === 'SDK_GAME_PAUSE') {
+      adStarted = true;
+      clearTimeout(adNoStart);
+      note('ad:started');
+      setMuted(true); setPaused(true);
+      adSafety = setTimeout(function () {
+        if (adPending) { setMuted(false); setPaused(false); finishAd('safety'); }
+      }, 120000);
+      return;
+    }
+    if (n === 'SDK_GAME_START') {
+      setMuted(false); setPaused(false);
+      if (adPending) { finishAd('finished'); }
+      return;
+    }
+  }
+
+  var api = {
+    init: function () {
+      window.__gdOnEvent = onEvent;
+      var q = (window.__gdQueue && window.__gdQueue.length) ? window.__gdQueue.slice() : [];
+      for (var i = 0; i < q.length; i++) onEvent(q[i]);
+      window.__gdQueue = { push: function (e) { onEvent(e); } };
+      var tries = 0;
+      var iv = setInterval(function () {
+        if (sdk()) { sdkReady = true; clearInterval(iv); markReady(); }
+        else if (++tries > 40) { clearInterval(iv); markReady(); }   /* no SDK: the game still runs */
+      }, 200);
+    },
+
+    on: on,
+    env: function () { return sdkReady ? 'gamedistribution' : 'disabled'; },
+    onReady: function (fn) { if (ready) { try { fn(); } catch (e) {} } else readyFns.push(fn); },
+
+    isMuted: function () { return false; },          /* no platform mute on GameDistribution */
+    onMute: function (fn) { muteFns.push(fn); },     /* fired around ads only */
+    onPlatformPause: function (fn) { pauseFns.push(fn); },
+
+    loadingStart: function () { note('loadingStart'); },
+    loadingStop: function () { note('loadingStop'); },
+    gameplayStart: function () { note('gameplayStart'); },
+    gameplayStop: function () { note('gameplayStop'); },
+    happytime: function () { note('happytime'); },
+
+    get: function (k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
+    set: function (k, v) { try { localStorage.setItem(k, String(v)); } catch (e) {} },
+    locale: function () {
+      var n = navigator.language || navigator.userLanguage || 'en';
+      return String(n).toLowerCase();
+    },
+
+    /* one ad, always from a click, never inside gameplay */
+    ad: function (cbs) {
+      cbs = cbs || {};
+      var done = false;
+      function fin(why) { if (done) return; done = true; try { if (cbs.done) cbs.done(why); } catch (e) {} }
+      if (!ready) { fin('no-sdk'); return; }
+      if (!sdkReady) {
+        /* SDK present but not ready yet: give it a moment, then go on without an ad */
+        var waited = 0;
+        var iv = setInterval(function () {
+          waited += 100;
+          if (sdkReady) { clearInterval(iv); api.ad(cbs); }
+          else if (waited >= 2000) { clearInterval(iv); fin('not-ready'); }
+        }, 100);
+        return;
+      }
+      var s = sdk();
+      if (!s || typeof s.showAd !== 'function') { fin('no-sdk'); return; }
+      note('ad:request');
+      adStarted = false;
+      adPending = function (why) {
+        try { if (cbs.end) cbs.end(); } catch (e) {}
+        fin(why);
+      };
+      try {
+        if (cbs.start) cbs.start();
+        s.showAd();
+      } catch (e) { adPending = null; fin('throw'); return; }
+      adNoStart = setTimeout(function () {
+        if (adPending && !adStarted) finishAd('no-ad');
+      }, 5000);
+    }
+  };
+
+  try {
+    window.__GD = {
+      state: function () { return { ready: ready, sdk: sdkReady, env: api.env(), log: log.slice() }; },
+      log: log
+    };
+  } catch (e) {}
+
+  api.loadingStart();
+  api.init();
+  return api;
+})();
+
+  /* ---------- icons: inline SVG, no external assets ---------- */
+  var ICON = {
+    key:'<svg viewBox="0 0 24 24" fill="none" stroke="#ffd28a" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="4"/><path d="M11 11l9 9M17 17l2-2M14 14l2-2"/></svg>',
+    towel:'<svg viewBox="0 0 24 24" fill="none" stroke="#9fe0ff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4.5" width="16" height="15" rx="3"/><path d="M8 4.5v15M12 4.5v15M16 4.5v15"/></svg>',
+    food:'<svg viewBox="0 0 24 24" fill="none" stroke="#ffb3a7" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3v8a2 2 0 004 0V3M8 11v10"/><path d="M16 3c-1.5 1.5-2 3-2 5s.5 3 2 4v9"/></svg>',
+    taxi:'<svg viewBox="0 0 24 24" fill="none" stroke="#ffe066" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 16V11l2-5h12l2 5v5"/><path d="M4 16h16M7 16v3M17 16v3"/><circle cx="7.5" cy="13" r="1"/><circle cx="16.5" cy="13" r="1"/></svg>',
+    wifi:'<svg viewBox="0 0 24 24" fill="none" stroke="#8affc1" stroke-width="1.9" stroke-linecap="round"><path d="M3 9a15 15 0 0118 0M6.5 12.5a10 10 0 0111 0M10 16a5 5 0 014 0"/><circle cx="12" cy="19.5" r="1.2" fill="#8affc1" stroke="none"/></svg>',
+    cash:'<svg viewBox="0 0 24 24" fill="none" stroke="#b7ff8a" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="6" width="19" height="12" rx="2"/><circle cx="12" cy="12" r="2.6"/></svg>',
+    bags:'<svg viewBox="0 0 24 24" fill="none" stroke="#d0b3ff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="7" width="18" height="13" rx="2.5"/><path d="M9 7V5.6A1.6 1.6 0 0110.6 4h2.8A1.6 1.6 0 0115 5.6V7"/><path d="M3 12.5h18"/></svg>',
+    phone:'<svg viewBox="0 0 24 24" fill="none" stroke="#a7d8ff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4h4l2 5-3 2a12 12 0 005 5l2-3 5 2v4a2 2 0 01-2 2A16 16 0 013 6a2 2 0 012-2z"/></svg>'
+  };
+  var GUEST = '<svg viewBox="0 0 24 24" fill="none" stroke="#cfd8e6" stroke-width="1.7" stroke-linecap="round"><circle cx="12" cy="8" r="3.6"/><path d="M4.5 20c1.2-4 4-6 7.5-6s6.3 2 7.5 6"/></svg>';
+
+  var ANSWERS = ['key','towel','food','taxi','wifi','cash','bags','phone'];
+
+  // Russian word appears as a layer, never as the instruction
+  var RU = {key:'ключ', towel:'полотенце', food:'еда', taxi:'такси', wifi:'вай-фай', cash:'счёт', bags:'багаж', phone:'телефон'};
+  // guest speech: russian line + english gloss. flavour only, never the instruction
+  var SAY = {
+    key:   ['Мне нужен ключ.',        'I need a key.'],
+    towel: ['Мне нужно полотенце.',    'I need a towel.'],
+    food:  ['Я хочу есть.',            'I want food.'],
+    taxi:  ['Мне нужно такси.',        'I need a taxi.'],
+    wifi:  ['Какой у вас вай-фай?',    'What is the Wi-Fi?'],
+    cash:  ['Мне нужен счёт.',         'I need the bill.'],
+    bags:  ['Где мой багаж?',          'Where is my luggage?'],
+    phone: ['Мне нужен телефон.',      'I need a phone.']
+  };
+
+  var el = {
+    lives:document.getElementById('lives'),
+    score:document.getElementById('score'),
+    streak:document.getElementById('streak'),
+    guest:document.getElementById('guest'),
+    ruWord:document.getElementById('ruWord'),
+    timerFill:document.getElementById('timerFill'),
+    answers:document.getElementById('answers'),
+    startScreen:document.getElementById('startScreen'),
+    overScreen:document.getElementById('overScreen'),
+    finalScore:document.getElementById('finalScore'),
+    finalLine:document.getElementById('finalLine'),
+    flash:document.getElementById('flash'),
+    startBtn:document.getElementById('startBtn'),
+    againBtn:document.getElementById('againBtn')
+  };
+
+  var state = {
+    running:false, lives:3, score:0, streak:0, served:0,
+    need:null, deadline:0, budget:0, raf:0, round:0,
+    handEl:null, hintEl:null, lastWrong:false
+  };
+
+  /* ---------- audio: tiny WebAudio blips, no files ---------- */
+  var actx = null;
+  function blip(freq, dur, type){
+    if(CG.isMuted()) return;
+    try{
+      if(!actx) actx = new (window.AudioContext||window.webkitAudioContext)();
+      var o = actx.createOscillator(), g = actx.createGain();
+      o.type = type||'sine'; o.frequency.value = freq;
+      g.gain.value = .06;
+      o.connect(g); g.connect(actx.destination);
+      o.start();
+      g.gain.exponentialRampToValueAtTime(.0001, actx.currentTime + dur);
+      o.stop(actx.currentTime + dur + .02);
+    }catch(e){}
+  }
+  CG.onMute(function(m){
+    if(!actx) return;
+    try{ if(m) actx.suspend(); else if(actx.state === 'suspended') actx.resume(); }catch(e){}
+  });
+
+  function shuffle(a){ for(var i=a.length-1;i>0;i--){var j=Math.floor(Math.random()*(i+1));var t=a[i];a[i]=a[j];a[j]=t;} return a; }
+
+  function buildAnswerButtons(){
+    el.answers.innerHTML = '';
+    ANSWERS.forEach(function(k){
+      var b = document.createElement('button');
+      b.className = 'ans';
+      b.dataset.k = k;
+      b.innerHTML = ICON[k];
+      b.addEventListener('pointerdown', function(ev){ ev.preventDefault(); onAnswer(k, b); });
+      el.answers.appendChild(b);
+    });
+  }
+
+  function resetHud(){
+    el.lives.innerHTML = '';
+    for(var i=0;i<3;i++){ var h=document.createElement('div'); h.className='heart'; el.lives.appendChild(h); }
+    el.score.textContent = '0';
+    el.streak.textContent = '';
+  }
+
+  function updateHearts(){
+    var hs = el.lives.children;
+    for(var i=0;i<hs.length;i++){
+      hs[i].className = 'heart' + (i < state.lives ? '' : ' gone');
+    }
+  }
+
+  // difficulty curve: seconds allowed per guest
+  function budgetFor(served){
+    var t = 5.0 - served * 0.06;        // ramps down
+    if(t < 2.2) t = 2.2;
+    return t;
+  }
+
+  function clearHint(){
+    if(state.handEl && state.handEl.parentNode) state.handEl.parentNode.removeChild(state.handEl);
+    if(state.hintEl && state.hintEl.parentNode) state.hintEl.parentNode.removeChild(state.hintEl);
+    state.handEl = null; state.hintEl = null;
+  }
+
+  function nextGuest(){
+    if(!state.running) return;
+    state.round++;
+    clearHint();
+
+    // pick a need and make sure the right answer exists on screen
+    var need = ANSWERS[Math.floor(Math.random()*ANSWERS.length)];
+    state.need = need;
+
+    el.guest.innerHTML = GUEST + '<div id="need">' + ICON[need] + '</div>';
+
+    // guest speaks from the first round: russian line with an english gloss underneath
+    var line = SAY[need] || ['', ''];
+    el.ruWord.innerHTML = '<span class="ru"></span><span class="en"></span>';
+    el.ruWord.querySelector('.ru').textContent = line[0];
+    el.ruWord.querySelector('.en').textContent = line[1];
+    el.ruWord.className = 'on';
+
+    // reset button styles
+    Array.prototype.forEach.call(el.answers.children, function(b){
+      b.className = 'ans';
+    });
+
+    // first guest: show the hand on the correct answer, and slow the clock
+    state.budget = budgetFor(state.served);
+    if(state.served === 0){
+      state.budget = 7.0;
+      var target = el.answers.querySelector('[data-k="'+need+'"]');
+      if(target){
+        var hand = document.createElement('div');
+        hand.className = 'hand';
+        hand.innerHTML = '<svg viewBox="0 0 24 24" fill="#fff"><path d="M9 11V5.5a1.5 1.5 0 013 0V11h.5V4.5a1.5 1.5 0 013 0V11h.5V6.5a1.5 1.5 0 013 0V14c0 4-2.5 6.5-6 6.5S7 18 7 14v-2a1.4 1.4 0 012.8 0z"/></svg>';
+        target.appendChild(hand);
+        state.handEl = hand;
+      }
+    }
+
+    state.deadline = performance.now() + state.budget*1000;
+    tick();
+  }
+
+  function tick(){
+    if(!state.running) return;
+    var now = performance.now();
+    var left = state.deadline - now;
+    var pct = Math.max(0, Math.min(1, left/(state.budget*1000)));
+    el.timerFill.style.width = (pct*100).toFixed(1) + '%';
+    el.timerFill.className = pct > .5 ? '' : (pct > .22 ? 'warn' : 'crit');
+    if(left <= 0){ timeout(); return; }
+    state.raf = requestAnimationFrame(tick);
+  }
+
+  function flash(){
+    el.flash.classList.add('on');
+    setTimeout(function(){ el.flash.classList.remove('on'); }, 120);
+  }
+
+  function timeout(){
+    cancelAnimationFrame(state.raf);
+    state.streak = 0;
+    el.streak.textContent = '';
+    state.lives--;
+    updateHearts();
+    flash();
+    blip(160,.22,'square');
+    if(state.lives <= 0){ gameOver(); return; }
+    nextGuest();
+  }
+
+  function onAnswer(k, btn){
+    if(!state.running) return;
+    if(k === state.need){
+      cancelAnimationFrame(state.raf);
+      var bonus = 1 + Math.min(state.streak, 9)*0.2;
+      state.score += Math.round(10*bonus);
+      state.streak++;
+      state.served++;
+      el.score.textContent = state.score;
+      el.streak.textContent = state.streak > 1 ? 'x' + state.streak : '';
+      btn.classList.add('right');
+      blip(660,.09);
+      setTimeout(nextGuest, 90);
+    } else {
+      state.streak = 0;
+      el.streak.textContent = '';
+      state.lives--;
+      updateHearts();
+      btn.classList.add('wrong');
+      flash();
+      blip(180,.16,'square');
+      if(state.lives <= 0){ cancelAnimationFrame(state.raf); gameOver(); }
+    }
+  }
+
+  function start(){
+    document.body.classList.add('playing');
+    state.running = true;
+    state.lives = 3; state.score = 0; state.streak = 0; state.served = 0; state.round = 0;
+    resetHud(); updateHearts();
+    el.startScreen.classList.remove('show');
+    el.overScreen.classList.remove('show');
+    el.ruWord.className = '';
+    CG.gameplayStart();
+    nextGuest();
+  }
+
+  function gameOver(){
+    document.body.classList.remove('playing');
+    state.running = false;
+    cancelAnimationFrame(state.raf);
+    clearHint();
+    el.finalScore.textContent = state.served;
+    el.finalLine.textContent = state.served === 1 ? 'guest served' : 'guests served';
+    el.overScreen.classList.add('show');
+    blip(220,.3,'triangle');
+    CG.gameplayStop();
+  }
+
+  el.startBtn.addEventListener('click', function(){
+    var btn = el.startBtn;
+    btn.disabled = true;
+    CG.ad({ done: function(){ btn.disabled = false; start(); } });
+  });
+  el.againBtn.addEventListener('click', function(){
+    var btn = el.againBtn;
+    btn.disabled = true; btn.textContent = 'Loading...';
+    CG.ad({
+      start: function(){ if(actx){ try{ actx.suspend(); }catch(e){} } },
+      end: function(){ if(actx && !CG.isMuted()){ try{ actx.resume(); }catch(e){} } },
+      done: function(){ btn.disabled = false; btn.textContent = 'New shift'; start(); }
+    });
+  });
+
+  buildAnswerButtons();
+  resetHud();
+  updateHearts();
+  CG.loadingStop();
+  CG.onPlatformPause(function (paused) {
+    if (!state.running) return;
+    if (paused) { cancelAnimationFrame(state.raf); state.gdHold = performance.now(); }
+    else if (state.gdHold) { state.deadline += performance.now() - state.gdHold; state.gdHold = 0; tick(); }
+  });
+})();
+</script>
+</body>
+</html>
