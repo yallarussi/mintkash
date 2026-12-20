@@ -6,6 +6,7 @@
 #   ./deploy.sh rollback            put production back on the previous deployment
 #   ./deploy.sh rollback <id>       put production back on a specific deployment id
 #   ./deploy.sh status              what is live on staging and production right now
+#   ./deploy.sh site                ship the marketing site (site/) to mintkash.com only
 #
 # Needs: CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID, STAGING_TR_SECRET_KEY (for the test postbacks),
 #        STAGING_ADMIN_TOKEN (so the suite can mark a payout paid and prove the ledger debits it).
@@ -16,6 +17,10 @@ STAGING_PROJECT="${STAGING_PROJECT:-mintkash-staging}"
 PROD_PROJECT="${PROD_PROJECT:-mintkash-app}"
 STAGING_URL="${STAGING_URL:-https://mintkash-staging.pages.dev}"
 PROD_URL="${PROD_URL:-https://app.mintkash.com}"
+# The marketing site. site/ is committed byte-identical to what mintkash.com serves; the same gate
+# (verify_artifact -> deploy_one) ships it, so there is no deploy path that skips the check.
+SITE_PROJECT="${SITE_PROJECT:-mintkash}"
+SITE_URL="${SITE_URL:-https://mintkash.com}"
 API="https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/pages/projects"
 
 red()   { printf '\033[31m%s\033[0m\n' "$*"; }
@@ -98,6 +103,61 @@ deploy_one() { # project branch [dist] [kind]
     --commit-dirty=true 2>&1 | tail -4
 }
 
+# Every file in site/ against what a base URL actually serves. index.html is served at its directory
+# and _headers is configuration, never served. This is the check that makes "the tree and the live
+# output disagree" impossible to ship: a disagreement is a failed deploy, not a quiet drift.
+site_parity() { # base-url label
+  local base="$1" label="$2" f url code want got bad=0 n=0
+  for f in $(cd "$SITE_DIST" && find . -type f | sed 's|^\./||' | sort); do
+    [ "$f" = "_headers" ] && continue
+    case "$f" in
+      index.html)   url="$base/" ;;
+      */index.html) url="$base/${f%/index.html}/" ;;
+      *)            url="$base/$f" ;;
+    esac
+    code=$(curl -sL -o /tmp/site-parity.$$ -w '%{http_code}' "$url")
+    want=$(sha256sum "$SITE_DIST/$f" | cut -d' ' -f1)
+    got=$(sha256sum /tmp/site-parity.$$ | cut -d' ' -f1)
+    n=$((n+1))
+    if [ "$code" != "200" ] || [ "$want" != "$got" ]; then
+      red "  $code $f"
+      bad=$((bad+1))
+    fi
+  done
+  rm -f /tmp/site-parity.$$
+  if [ "$bad" != 0 ]; then red "$label: $bad of $n files do not match site/"; return 1; fi
+  green "$label: $n files match site/ byte for byte"
+}
+
+# The site goes through the same two steps as the app and no others: verify the artifact, then
+# deploy_one (which refuses anything that was not verified). No second upload path exists.
+deploy_site() {
+  local before
+  [ -d "$SITE_DIST" ] || { red "no site/ directory at $SITE_DIST"; exit 2; }
+  say "marketing site -> $SITE_PROJECT ($SITE_URL)"
+  before=$(curl -s -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$API/$SITE_PROJECT" \
+    | jq -r '.result.canonical_deployment.id // empty')
+  echo "mintkash.com is currently serving ${before:0:8}"
+
+  verify_artifact "$SITE_DIST" site
+  deploy_one "$SITE_PROJECT" main "$SITE_DIST" site
+
+  sleep 3
+  if ! node scripts/verify-artifact.mjs --live "$SITE_URL" --kind site; then
+    red "the live site is not serving its own pages"
+    if [ -n "$before" ]; then
+      red "rolling mintkash.com back to ${before:0:8}"
+      curl -s -X POST -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+        "$API/$SITE_PROJECT/deployments/$before/rollback" | jq -c '{success}'
+      sleep 3
+      node scripts/verify-artifact.mjs --live "$SITE_URL" --kind site || red "rollback did not restore the site; look at it now"
+    fi
+    exit 1
+  fi
+  site_parity "$SITE_URL" "live $SITE_URL" || { red "the live site differs from site/"; exit 1; }
+  green "site done: $SITE_URL serves site/ byte for byte on $COMMIT"
+}
+
 case "${1:-deploy}" in
   rollback)
     need CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID
@@ -120,6 +180,16 @@ case "${1:-deploy}" in
       *) red "rollback did not take effect: serving ${LIVE:-nothing}"; exit 1 ;;
     esac
     echo "note: the database was not rolled back. See docs/runbook.md."
+    exit 0
+    ;;
+
+  site)
+    need CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID
+    COMMIT=$(git rev-parse HEAD)
+    MSG=$(git log -1 --pretty=%s | cut -c1-120)
+    SITE_DIST=$(mktemp -d)
+    cp -a "$(cd "$(dirname "$0")" && pwd)/site/." "$SITE_DIST"/
+    deploy_site
     exit 0
     ;;
 
@@ -197,5 +267,10 @@ wait_for_commit "$PROD_URL" "$PROD_PROJECT" "$COMMIT" || { red "production did n
 
 say "smoke on production"
 node scripts/smoke.mjs --base "$PROD_URL" --commit "$COMMIT" || { red "production smoke failed; roll back with ./deploy.sh rollback"; exit 1; }
+
+# The marketing site ships in the same run, from the same commit, through the same guard.
+SITE_DIST=$(mktemp -d)
+cp -a "$(cd "$(dirname "$0")" && pwd)/site/." "$SITE_DIST"/
+deploy_site
 
 green "done: $COMMIT is live on $PROD_URL and $STAGING_URL"

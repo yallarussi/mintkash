@@ -23,6 +23,7 @@
 | `index.html` | صفحة الهبوط (عربي RTL) |
 | `terms.html` / `privacy.html` | الشروط وسياسة الخصوصية |
 | `_worker.js` | التطبيق كله: المسارات، الجلسات، الرصيد، السحب، لوحة الإدارة |
+| `site/` | صفحة mintkash.com كاملة (33 ملف) — المصدر اللي `./deploy.sh site` بينشره |
 | `manifest.webmanifest` + `sw.js` + `icons/` | PWA: يتثبت على أندرويد من المتصفح |
 | `db/schema.sql` | جداول D1 |
 

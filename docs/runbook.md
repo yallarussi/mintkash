@@ -42,7 +42,7 @@ because a deployment runs with the values that were in place when it was deploye
 | Thing | Where | What it is |
 | --- | --- | --- |
 | App | `mintkash-app` → https://app.mintkash.com | Cloudflare Pages worker, D1 `mintkash-db` (`2002ee11-86be-43f3-ab7e-f4f9a6b18511`) |
-| Site | `mintkash` → https://mintkash.com | Static marketing site |
+| Site | `mintkash` → https://mintkash.com | Static marketing site, shipped from `site/` |
 | Staging | `mintkash-staging` → https://mintkash-staging.pages.dev | Same worker, its **own** D1 `mintkash-staging` (`afb5649f-80cd-48d5-9042-7deb9fd6fec1`) |
 | Watcher + reconciler | `mintkash-ops` → https://mintkash-ops.rossi-lel-shoghl.workers.dev | Worker, cron every 5 min and daily 06:00 UTC |
 | Tests | `tests/critical.mjs` | 40 checks, run by `deploy.sh` before production |
@@ -368,9 +368,8 @@ answer and carry a string only that page has.
 verify-artifact failed: /terms answers 200 with its own content — status 200, 148 bytes, marker MISSING
 ```
 
-Any project the gate deploys does the same before its upload. The marketing site, once its tree lands
-in `site/`, needs one line in its deploy step: `verify_artifact "$SITE_DIST" site`. Without it the
-upload refuses, which is the point.
+Any project the gate deploys does the same before its upload. The marketing site ships this way too;
+[The marketing site ships from `site/`](#the-marketing-site-ships-from-site) below has the details.
 
 The same rules can be pointed at what a site is serving right now:
 
@@ -381,6 +380,40 @@ node scripts/verify-artifact.mjs --live https://mintkash.com --kind site
 
 Run both after anything changes what is being served, including a deploy by someone else. A guard
 checked against last night's output is a guard checked against the wrong thing.
+
+## The marketing site ships from `site/`
+
+`site/` is the marketing site: the exact 33 files mintkash.com serves, committed byte-identical to what
+was live at 2026-12-20 18:00 EET. It is the source of truth. If `site/` and the live output ever
+disagree, the disagreement is the bug, and `./deploy.sh site` fails on it rather than shipping it.
+
+```bash
+./deploy.sh site        # verify site/, deploy it, verify mintkash.com, compare every byte
+```
+
+It goes through the same two steps as the app and no others:
+
+1. `verify_artifact "$SITE_DIST" site` — serves `site/` locally and asks for all 15 routes plus the
+   files that are not pages. Each route carries that page's own `<title>` as its marker, so a page
+   swapped for another page answers 200 and still fails. `ads.txt` is deliberately empty.
+2. `deploy_one "$SITE_PROJECT" main "$SITE_DIST" site` — the same function the app uses, including its
+   refusal to upload a directory that was never verified. There is no second upload path.
+
+Then it asks the live domain for all 15 routes again and compares all 32 served files with `site/`
+byte for byte. Any failure rolls mintkash.com back to the deployment that was canonical before.
+
+**The stylesheet version is the one trap.** Every page carries `site.css?v=<md5 of the file, 8 chars>`,
+and `docs/guides/build.py` carries its own copy of that version. Regenerate the guides without bumping
+it and every guide page silently points at a stale stylesheet: the bytes change, the cache does not,
+and the deploy would ship it. `verify_artifact` will not catch that, so run this before regenerating:
+
+```bash
+md5sum site/assets/site.css | cut -c1-8      # what every page must say
+grep -o 'site\.css?v=[a-f0-9]*' site/index.html
+```
+
+Change the version in the pages *and* in `build.py`'s constant in the same commit, then rebuild the
+guides into `site/guides/`, then `./deploy.sh site`.
 
 ## Rollback
 

@@ -98,11 +98,36 @@ const APP_LIVE_ROUTES = [
 const APP_LIVE_GATED = ["/game/reaction.html", "/game/motaharrak.html"];
 
 // The marketing site is static: every route is a file, and each one has to carry its own content.
+// The marker is that page's own <title>. A page swapped for another page answers 200 and would pass a
+// status-code check; it fails here. Every route mintkash.com serves is in this list.
 const SITE_ROUTES = [
-  { path: "/", file: "index.html", marker: "MintKash" },
-  { path: "/terms", file: "terms/index.html", marker: "MintKash" },
-  { path: "/privacy", file: "privacy/index.html", marker: "MintKash" },
-  { path: "/app", file: "app/index.html", marker: "MintKash" },
+  { path: "/", file: "index.html", marker: "MintKash · نقاط من استبيانات قصيرة وألعاب بسيطة" },
+  { path: "/en/", file: "en/index.html", marker: "MintKash · Points from short surveys and simple games" },
+  { path: "/faq/", file: "faq/index.html", marker: "أسئلة شائعة · MintKash" },
+  { path: "/app/", file: "app/index.html", marker: "تطبيق MintKash على أندرويد" },
+  { path: "/contact/", file: "contact/index.html", marker: "تواصل معنا · MintKash" },
+  { path: "/terms/", file: "terms/index.html", marker: "شروط الاستخدام · MintKash" },
+  { path: "/privacy/", file: "privacy/index.html", marker: "سياسة الخصوصية · MintKash" },
+  { path: "/guides/", file: "guides/index.html", marker: "مينت كاش: أسئلة قبل التسجيل، بإجابات من قواعد المنصة" },
+  { path: "/guides/earn-online-egypt/", file: "guides/earn-online-egypt/index.html", marker: "ازاي اربح من النت في مصر؟ أرقام حقيقية مش وعود" },
+  { path: "/guides/how-much/", file: "guides/how-much/index.html", marker: "بتكسب كام من مينت كاش في اليوم؟ الحساب كامل" },
+  { path: "/guides/points/", file: "guides/points/index.html", marker: "1000 نقطة بكام؟ سعر النقطة في مينت كاش" },
+  { path: "/guides/withdraw/", file: "guides/withdraw/index.html", marker: "ازاي تسحب فلوسك من مينت كاش؟ إنستاباي أو فودافون كاش" },
+  { path: "/guides/payout-time/", file: "guides/payout-time/index.html", marker: "السحب بياخد قد إيه في مينت كاش؟ وإيه اللي بيأخره" },
+  { path: "/guides/is-it-safe/", file: "guides/is-it-safe/index.html", marker: "مينت كاش نصب ولا لأ؟ اللي تقدر تتأكد منه بنفسك" },
+  { path: "/guides/what-you-need/", file: "guides/what-you-need/index.html", marker: "محتاج إيه عشان تبدأ في مينت كاش؟ الشروط كاملة" },
+];
+
+// Files the site serves that are not pages.
+const SITE_FILES = [
+  { file: "ads.txt", mayBeEmpty: true },
+  { file: "robots.txt", marker: "Sitemap" },
+  { file: "sitemap.xml", marker: "<urlset" },
+  { file: "favicon.svg", marker: "<svg" },
+  { file: "assets/site.css", marker: ".join-card" },
+  { file: "assets/tokens.css", marker: ":root" },
+  { file: "assets/join.js", marker: "function" },
+  { file: "app/mintkash-1.0.1.apk" },
 ];
 
 const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css",
@@ -183,6 +208,16 @@ async function main() {
         if (r.file) {
           const st = await stat(join(DIST, r.file)).catch(() => null);
           check(`${r.file} exists and is not empty`, !!st && st.size > 200, st ? `${st.size} bytes` : "missing");
+        }
+      }
+      for (const r of SITE_FILES) {
+        const p = join(DIST, r.file);
+        const st = await stat(p).catch(() => null);
+        // ads.txt is deliberately empty: no authorised sellers yet. Present is what matters.
+        check(`${r.file} is in the artifact`, !!st && (st.size > 0 || r.mayBeEmpty), st ? `${st.size} bytes` : "missing");
+        if (r.marker && st) {
+          const body = await readFile(p, "utf8").catch(() => "");
+          check(`${r.file} carries ${JSON.stringify(r.marker)}`, body.includes(r.marker));
         }
       }
     } finally {
