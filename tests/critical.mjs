@@ -43,6 +43,15 @@ function check(name, ok, detail = "") {
   }
   return ok;
 }
+/** When a signed request comes back bad_hash, the run is almost certainly signing with the wrong
+ *  secret. Say that, instead of leaving the person to guess whether the endpoint is broken. */
+function sigHint(r) {
+  if (r && r.status === 403 && /bad_hash/.test(r.text || "")) {
+    return "  [the worker rejected the signature: this run is signing with a secret the target does not have. Check STAGING_TR_SECRET_KEY against the project's TR_SECRET_KEY.]";
+  }
+  return "";
+}
+
 function section(title) {
   console.log(`\n-- ${title}`);
 }
@@ -151,7 +160,8 @@ async function creditViaPostback(userId, points) {
 
 // ------------------------------------------------------------------ run
 async function main() {
-  console.log(`MintKash critical path against ${BASE}\n`);
+  console.log(`MintKash critical path against ${BASE}`);
+  console.log(`commit under test: ${EXPECT_COMMIT || "(not pinned)"}\n`);
 
   section("health");
   const h = await req("GET", "/api/health");
@@ -213,7 +223,7 @@ async function main() {
   const balBefore = (await balance(a)).available;
   const url = signed(trUrl("/api/theoremreach/postback", { transaction_id: tx, reward: 100, partner_id: PARTNER }));
   const p1 = await req("GET", url.replace(BASE, ""));
-  check("signed postback credits", p1.status === 200 && p1.json && p1.json.status === "credited", JSON.stringify(p1.json));
+  check("signed postback credits", p1.status === 200 && p1.json && p1.json.status === "credited", JSON.stringify(p1.json) + sigHint(p1));
   const balAfter = (await balance(a)).available;
   check("credit is worth 100 points at 3 piasters each", balAfter - balBefore === 300, `${balBefore} -> ${balAfter}`);
 
@@ -228,7 +238,7 @@ async function main() {
 
   section("a valid completion with no wall session");
   const orphanish = await creditViaPostback(a.id, 50);
-  check("it still credits the user", orphanish.json && orphanish.json.status === "credited", JSON.stringify(orphanish.json));
+  check("it still credits the user", orphanish.json && orphanish.json.status === "credited", JSON.stringify(orphanish.json) + sigHint(orphanish));
   check("and says it was credited without a session", orphanish.json && orphanish.json.unmatched === true, JSON.stringify(orphanish.json));
 
   section("reversal");
@@ -238,7 +248,7 @@ async function main() {
   const rev = await req("POST", revUrl.replace(BASE, ""), {
     body: { data: { event_type: "reversal", user_id: a.id, reversed_transactions: [{ transaction_id: tx, amount_in_dollars: "0.03", amount_in_currency: "100" }] } },
   });
-  check("reversal is accepted", rev.status === 200 && rev.json && rev.json.handled === "reversal", JSON.stringify(rev.json));
+  check("reversal is accepted", rev.status === 200 && rev.json && rev.json.handled === "reversal", JSON.stringify(rev.json) + sigHint(rev));
   const balAfterRev = (await balance(a)).available;
   check("the reversed points come off the balance", balBeforeRev - balAfterRev === 300, `${balBeforeRev} -> ${balAfterRev}`);
   const revAgain = await req("POST", revUrl.replace(BASE, ""), {
@@ -328,7 +338,7 @@ async function main() {
   section("ban event");
   const banUrl = signed(trUrl("/api/theoremreach/events", { enc_salt: "ban-" + uniq() }));
   const ban = await req("POST", banUrl.replace(BASE, ""), { body: { data: { event_type: "ban", user_id: b.id, ban_reason: "test" } } });
-  check("ban is accepted", ban.status === 200 && ban.json && ban.json.handled === "ban", JSON.stringify(ban.json));
+  check("ban is accepted", ban.status === 200 && ban.json && ban.json.handled === "ban", JSON.stringify(ban.json) + sigHint(ban));
   const bannedCredit = await creditViaPostback(b.id, 500);
   check("a banned account is not credited", bannedCredit.json && bannedCredit.json.status !== "credited", JSON.stringify(bannedCredit.json));
   const bBal = await balance(b);

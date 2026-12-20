@@ -140,12 +140,12 @@ if [ "${1:-deploy}" = "--skip-tests" ]; then
   red "SKIPPING THE TEST GATE (--skip-tests). Recording it in the deploy log."
 else
   need STAGING_TR_SECRET_KEY
-  say "critical-path tests against staging"
+  say "critical-path tests against staging, commit $COMMIT"
   if ! BASE="$STAGING_URL" TR_SECRET_KEY="$STAGING_TR_SECRET_KEY" EXPECT_COMMIT="$COMMIT" node tests/critical.mjs; then
-    red "tests failed. production is untouched, staging stays on $COMMIT for inspection."
+    red "tests failed on $COMMIT. production is untouched, staging stays on that commit for inspection."
     exit 1
   fi
-  green "tests passed"
+  green "tests passed on $COMMIT"
 fi
 
 say "production -> $PROD_PROJECT"

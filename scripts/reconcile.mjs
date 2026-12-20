@@ -97,6 +97,8 @@ async function direct() {
     [DAY + "T00:00:00.000Z", DAY + "T24:00:00.000Z"]);
   const rev = await d1("SELECT COUNT(*) AS c, COALESCE(SUM(clawed),0) AS clawed, COALESCE(SUM(shortfall),0) AS shortfall FROM reversals WHERE created_at>=? AND created_at<?",
     [DAY + "T00:00:00.000Z", DAY + "T24:00:00.000Z"]);
+  const refs = await d1("SELECT (SELECT COUNT(*) FROM events WHERE name='referral_credited' AND created_at>=? AND created_at<?) AS credited, (SELECT COUNT(*) FROM events WHERE name='referral_skipped' AND created_at>=? AND created_at<?) AS skipped",
+    [DAY + "T00:00:00.000Z", DAY + "T24:00:00.000Z", DAY + "T00:00:00.000Z", DAY + "T24:00:00.000Z"]);
   const ourCredits = Number(ours[0].c || 0);
   return {
     day: DAY,
@@ -108,6 +110,8 @@ async function direct() {
     delta: ourCredits - tr.conversions,
     creditedWithoutSession: Number(unmatched[0].c || 0),
     orphans: Number(orphans[0].c || 0),
+    referralsCredited: Number(refs[0].credited || 0),
+    referralsSkipped: Number(refs[0].skipped || 0),
     reversals: Number(rev[0].c || 0),
     reversedClawedEgp: Number(egp(rev[0].clawed)),
     reversedShortfallEgp: Number(egp(rev[0].shortfall)),
@@ -185,6 +189,7 @@ function print(r) {
   console.log(`Difference               : ${r.delta == null ? "?" : (r.delta > 0 ? "+" : "") + r.delta}`);
   console.log(`Credited without a session: ${r.creditedWithoutSession}`);
   console.log(`Orphans (credited to nobody): ${r.orphans}`);
+  console.log(`Referrals                : ${r.referralsCredited} paid, ${r.referralsSkipped} signups carried no usable code`);
   console.log(`Reversals applied        : ${r.reversals} (clawed ${r.reversedClawedEgp} EGP, shortfall ${r.reversedShortfallEgp} EGP)`);
   console.log("");
   if (r.ok) {

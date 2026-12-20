@@ -1167,6 +1167,16 @@ async function handleSignup(env, request, lang = "ar") {
       referrer && referrer.id ? referrer.id : null, myCode).run();
     userId = res.meta.last_row_id;
     await logEvent(env, userId, "signup", { country: cf.country || null, ref: referrer ? refCode : null });
+    // A referral that silently pays nobody reads as "no referrals are happening". Record every
+    // signup that carried no usable code so the count is visible the next morning.
+    if (!referrer) {
+      await logEvent(env, userId, "referral_skipped", {
+        ref_code: refCode || null,
+        had_cookie: !!refCode,
+        ua: String(request.headers.get("User-Agent") || "").slice(0, 120),
+        country: cf.country || null,
+      });
+    }
     await notify(env, userId, {
       kind: "account",
       title: "أهلاً بيك في MintKash",

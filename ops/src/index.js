@@ -142,6 +142,10 @@ async function recon(env, day, opts = {}) {
   const orphans = await env.DB.prepare(
     "SELECT COUNT(*) AS c FROM tr_orphans WHERE created_at>=? AND created_at<?"
   ).bind(day + "T00:00:00.000Z", day + "T24:00:00.000Z").first();
+  const refs = await env.DB.prepare(
+    "SELECT (SELECT COUNT(*) FROM events WHERE name='referral_credited' AND created_at>=? AND created_at<?) AS credited, " +
+    "(SELECT COUNT(*) FROM events WHERE name='referral_skipped' AND created_at>=? AND created_at<?) AS skipped"
+  ).bind(day + "T00:00:00.000Z", day + "T24:00:00.000Z", day + "T00:00:00.000Z", day + "T24:00:00.000Z").first();
   const reversals = await env.DB.prepare(
     "SELECT COUNT(*) AS c, COALESCE(SUM(clawed),0) AS clawed, COALESCE(SUM(shortfall),0) AS shortfall FROM reversals WHERE created_at>=? AND created_at<?"
   ).bind(day + "T00:00:00.000Z", day + "T24:00:00.000Z").first();
@@ -158,6 +162,8 @@ async function recon(env, day, opts = {}) {
     delta: tr.ok ? ourCredits - tr.conversions : null,
     creditedWithoutSession: Number((unmatched && unmatched.c) || 0),
     orphans: Number((orphans && orphans.c) || 0),
+    referralsCredited: Number((refs && refs.credited) || 0),
+    referralsSkipped: Number((refs && refs.skipped) || 0),
     reversals: Number((reversals && reversals.c) || 0),
     reversedClawedEgp: Number((((reversals && reversals.clawed) || 0) / 100).toFixed(2)),
     reversedShortfallEgp: Number((((reversals && reversals.shortfall) || 0) / 100).toFixed(2)),
@@ -208,6 +214,7 @@ function reconText(r) {
   lines.push("");
   lines.push(`Credited without a wall session: ${r.creditedWithoutSession}`);
   lines.push(`Unattributed completions (orphans): ${r.orphans}`);
+  lines.push(`Referrals: ${r.referralsCredited} paid, ${r.referralsSkipped} signups carried no usable code`);
   lines.push(`Reversals applied: ${r.reversals} (clawed ${r.reversedClawedEgp} EGP, shortfall ${r.reversedShortfallEgp} EGP)`);
   lines.push("");
   lines.push("Drill down: publishers.theoremreach.com/exports -> Transactions (UTC range) and compare");
