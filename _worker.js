@@ -619,6 +619,47 @@ ${body}
   if(document.documentElement.lang==='en'){a.textContent='العربية';a.href='/lang/ar';}})();</script>
 </body></html>`;
 
+// The app's front door. Someone arriving here came from a sign-up button, so the page answers
+// "what is this" and gives them the three ways on: sign up, the numbers, the site.
+function appHomePage(lang = "ar") {
+  const L2 = (ar, en) => L(lang, ar, en);
+  return shell(L2("MintKash · ابدأ", "MintKash · Start"), `
+  <h1 style="font-size:26px;line-height:1.5;letter-spacing:-.4px;margin-bottom:8px">${L2("منصة مكافآت مصرية", "An Egyptian rewards platform")}</h1>
+  <p class="muted" style="margin-bottom:16px">${L2(
+    "بتجاوب استبيانات قصيرة وبتلعب ألعاب بسيطة، والنقاط بتتجمع في حسابك، وتقدر تسحبها على إنستاباي أو فودافون كاش من 50 جنيه.",
+    "You answer short surveys and play simple games, points collect in your account, and you can withdraw by InstaPay or Vodafone Cash from 50 EGP.")}</p>
+
+  ${rateStrip(lang)}
+
+  <div class="card" style="margin-top:16px">
+    <h2 style="font-size:19px;margin-bottom:6px">${L2("سجّل", "Sign up")}</h2>
+    <p class="muted">${L2("إيميل ورقم موبايل، وكود على إيميلك. مفيش فلوس، ومفيش بطاقة، ومفيش باسورد.", "Email and mobile number, and a code to your email. No money, no card, no password.")}</p>
+    <a href="/signup"><button type="submit">${L2("سجّل من هنا", "Sign up here")}</button></a>
+  </div>
+
+  <div class="card">
+    <h2 style="font-size:19px;margin-bottom:6px">${L2("الأرقام قبل ما تبدأ", "The numbers before you start")}</h2>
+    <p class="muted">${L2("النقطة 3 قروش، وأول سحب 50 جنيه، وإيه اللي تقدر تجمعه في اليوم — مكتوب كله بره التطبيق كمان.", "A point is 3 piasters, the first payout is 50 EGP, and what a day can earn — all written outside the app too.")}</p>
+    <a class="chip on" href="https://mintkash.com/guides/" style="display:block;text-align:center;margin-top:12px">${L2("الأرقام والشروط", "The numbers and the rules")}</a>
+  </div>
+
+  <div class="card">
+    <h2 style="font-size:19px;margin-bottom:6px">${L2("الموقع", "The site")}</h2>
+    <p class="muted">${L2("الأسئلة الشائعة، والشروط، وسياسة الخصوصية، وإثباتات الدفع.", "FAQ, terms, privacy policy and payout proofs.")}</p>
+    <a class="chip" href="https://mintkash.com" style="display:block;text-align:center;margin-top:12px">${L2("mintkash.com", "mintkash.com")}</a>
+  </div>
+
+  <div class="hint" style="margin-top:16px">${L2(
+    "<b>بصراحة:</b> حائط الاستبيانات لسه مقفول، ومفيش موعد معلن لفتحه. اللي تقدر تجمعه دلوقتي من الألعاب والمكافأة اليومية بين 0.75 و1.65 جنيه في اليوم، وأول سحب 50 جنيه.",
+    "<b>Plainly:</b> the survey wall is still closed and no date is announced. Games and the daily reward currently earn between 0.75 and 1.65 EGP a day, and the first payout is 50 EGP.")}</div>
+
+  <p class="muted" style="margin-top:16px;text-align:center;font-size:12.5px">
+    <a href="https://mintkash.com/terms/">${L2("الشروط", "Terms")}</a> ·
+    <a href="https://mintkash.com/privacy/">${L2("الخصوصية", "Privacy")}</a> ·
+    <a href="https://mintkash.com/faq/">${L2("أسئلة شائعة", "FAQ")}</a>
+  </p>`, "", lang);
+}
+
 function notFoundPage() {
   return shell("الصفحة مش موجودة · MintKash", `
   <div class="card" style="text-align:center;padding:34px 22px">
@@ -2829,7 +2870,9 @@ async function handle(request, env, ctx) {
 
   if (path === "/") {
     const userId = await readSession(env, request);
-    return new Response(null, { status: 303, headers: { Location: userId ? "/app" : "/signup" } });
+    if (userId) return new Response(null, { status: 303, headers: { Location: "/app" } });
+    await logEvent(env, null, "view", { path: "/" });
+    return html(appHomePage(lang));
   }
 
   if (path === "/__v") {
