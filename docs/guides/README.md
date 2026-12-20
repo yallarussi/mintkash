@@ -8,11 +8,13 @@
 
 ## إعادة التوليد
 
+المسارات كلها نسبية لجوه المجلد ده، فالنسخة النظيفة من الريبو بتشتغل من غير أي إعداد.
+
 ```bash
-# 1) حط نسخة الموقع الحيّة في /tmp/site (index.html, faq/, terms/, assets/ ...)
-# 2) عدّل الرقم في NUMBERS لو القاعدة اتغيرت
-python3 docs/guides/build.py            # يكتب /tmp/site/guides/*
-# 3) انشر /tmp/site على مشروع Pages باسم mintkash
+python3 docs/guides/build.py                    # يكتب docs/guides/out/guides/<slug>/index.html
+python3 docs/guides/build.py --out /tmp/site    # أو يكتب جوه نسخة من الموقع الحيّ
 ```
+
+لو الكوماند ما كتبش ولا صفحة، بيرجع بكود خطأ — مش بينجح وهو ساكت.
 
 لما حائط الاستبيانات يفتح: الرقم في `NUMBERS` بيتغير، الصفحات بتتولد تاني، والنشر بيتم. مفيش نص بيتعدل بالإيد.

@@ -46,8 +46,13 @@ NUMBERS.update({
     ],
 })
 
-ROOT = "/tmp/site"
-PAGES = pathlib.Path("/tmp/gen/pages")
+HERE = pathlib.Path(__file__).resolve().parent
+PAGES = HERE / "pages"
+# Output defaults to ./out next to this file, so a clean clone can run it with no setup.
+# Pass --out DIR to write somewhere else (e.g. a copy of the live site).
+OUT = HERE / "out"
+if "--out" in sys.argv:
+    OUT = pathlib.Path(sys.argv[sys.argv.index("--out") + 1]).resolve()
 
 HEAD = """<!doctype html>
 <html lang="ar" dir="rtl">
@@ -148,15 +153,18 @@ def main():
                 if isinstance(nv, str):
                     meta[k] = meta[k].replace("{{%s}}" % nk, nv)
         html = render(body, meta["slug"], meta["title"], meta["desc"], meta["h1"])
-        d = os.path.join(ROOT, "guides", meta["slug"].strip("/"))
-        os.makedirs(d, exist_ok=True)
-        open(os.path.join(d, "index.html"), "w", encoding="utf-8").write(html)
+        d = OUT / "guides" / meta["slug"].strip("/")
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "index.html").write_text(html, encoding="utf-8")
         out[meta["slug"].strip("/") or "hub"] = len(html)
         left = re.findall(r"\{\{[A-Z_]+\}\}", html)
         if left:
             sys.exit("unreplaced placeholders in %s: %s" % (f.name, set(left)))
-    for k, v in out.items():
-        print("wrote /guides/%s/  %d bytes" % (k, v))
+    # A build that writes nothing must not look like a build that worked.
+    if not out:
+        sys.exit("FAILED: no pages were written. Check that %s holds the page templates." % PAGES)
+    for k, v in sorted(out.items()):
+        print("wrote %s  %d bytes" % ((OUT / "guides" / ("" if k == "hub" else k) / "index.html"), v))
 
 
 if __name__ == "__main__":
