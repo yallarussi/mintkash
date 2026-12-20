@@ -19,10 +19,12 @@ preview configuration, so a full gate run never exhausts the limits the function
 
 ## Changing a staging environment
 
+**Never round-trip a config you read back.** Secrets come back empty, and writing them back is a delete.
+
 `GET /pages/projects/<name>` returns every secret as an empty string, because Cloudflare never gives
 secret values back. Patching that object straight back writes the empty strings and wipes the secrets:
 sign-in then answers 500 with an HMAC key-length error. It happened on 2026-12-20 and the gate caught it
-on staging before production was touched. So build the `deployment_configs` you send from the values you
+on staging before production was touched. Build the `deployment_configs` you send from the values you
 hold (the staging secrets are in the vault), never from a config you just read, and redeploy afterwards,
 because a deployment runs with the values that were in place when it was deployed.
 
@@ -226,5 +228,12 @@ its own secrets) but you cannot deploy or read D1. Put a reminder in the calenda
 - **Client-side breakage.** If a page's JavaScript fails, the server still answers 200. The checks see
   the response, not the rendered page.
 - **A slow site.** Checks are pass/fail on status code; latency is recorded but not alerted on.
+- **A script hitting the signup form.** A 429 on signup is the caps working, so it is not an error and
+  it does not read as one in the 4xx count. The refusal is not recorded as an event either, so the
+  digest cannot say "the signup caps fired 40 times this hour". When it matters, it is a script rather
+  than a person, and that is the moment nobody is told. The fix, when someone is next in this code: log
+  a `code_refused` event with its reason at the two cap returns in `_worker.js`, then have `runWatch()`
+  count them per hour and put one line in the digest when the count crosses a threshold, at most once
+  an hour.
 - **The watcher being wrong in the same way twice.** If the checks themselves are broken, they report
   healthy. The one guard is the daily email: no email means the reconciler did not run.
