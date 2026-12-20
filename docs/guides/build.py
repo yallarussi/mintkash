@@ -51,6 +51,27 @@ PAGES = HERE / "pages"
 # Output defaults to ./out next to this file, so a clean clone can run it with no setup.
 # Pass --out DIR to write somewhere else (e.g. a copy of the live site).
 OUT = HERE / "out"
+
+# The version of each stylesheet is whatever the site actually pins. Holding a second copy here is how
+# these guides ended up pointing at site.css?v=eff80d0a while the site served 2798251e: every guide
+# page asked for a file that no longer existed in the cache. Read it from the site, and fail loudly
+# rather than guess if the site stops pinning one.
+SITE_DIR = HERE.parent.parent / "site"
+
+def asset_version(asset):
+    home = SITE_DIR / "index.html"
+    try:
+        html = home.read_text(encoding="utf-8")
+    except OSError as e:
+        sys.exit("FAILED: cannot read %s (%s). The guides take their stylesheet versions from it."
+                 % (home, e.strerror or e))
+    m = re.search(r"/assets/%s\?v=([0-9a-f]+)" % re.escape(asset), html)
+    if not m:
+        sys.exit("FAILED: %s does not pin /assets/%s?v=<version>. The guides would point at a "
+                 "stylesheet version nothing serves." % (home, asset))
+    return m.group(1)
+
+CSS_V, TOKENS_V = asset_version("site.css"), asset_version("tokens.css")
 if "--out" in sys.argv:
     OUT = pathlib.Path(sys.argv[sys.argv.index("--out") + 1]).resolve()
 
@@ -72,8 +93,8 @@ HEAD = """<!doctype html>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="preload" href="/assets/fonts/plex-arabic-700.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/assets/fonts/plex-arabic-400.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/assets/tokens.css?v=7e610b71">
-<link rel="stylesheet" href="/assets/site.css?v=eff80d0a">
+<link rel="stylesheet" href="/assets/tokens.css?v={tokens_ver}">
+<link rel="stylesheet" href="/assets/site.css?v={css_ver}">
 <script defer src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{{"token": "cc17feb7e5a2454683400b998316a971"}}'></script>
 <script type="application/ld+json">{{"@context":"https://schema.org","@type":"Article","headline":"{h1}","inLanguage":"ar","datePublished":"2026-12-20","dateModified":"2026-12-20","author":{{"@type":"Organization","name":"MintKash"}},"publisher":{{"@type":"Organization","name":"MintKash"}},"mainEntityOfPage":"{url}"}}</script>
 </head>
@@ -133,7 +154,7 @@ def render(tpl, slug, title, desc, h1):
                  % (egp(GAME_P_DAY), egp(LADDER[-1] * PPP), egp(FLAT_P_DAY), egp(FLAT_P_DAY)))
     body = body.replace("{{DAY_TABLE}}", day_rows)
     url = "https://mintkash.com/guides/" + ((slug + "/") if slug else "")
-    head = HEAD.format(title=title, desc=desc, slug=slug, h1=h1, url=url)
+    head = HEAD.format(title=title, desc=desc, slug=slug, h1=h1, url=url, css_ver=CSS_V, tokens_ver=TOKENS_V)
     return head + body + FOOT
 
 

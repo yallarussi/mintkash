@@ -21,7 +21,7 @@ import { createServer } from "node:http";
 import { readFile, stat, readdir } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { execFileSync } from "node:child_process";
-import { join, extname, resolve } from "node:path";
+import { join, extname, resolve, relative } from "node:path";
 import { tmpdir } from "node:os";
 import { mkdtemp, copyFile } from "node:fs/promises";
 
@@ -210,6 +210,33 @@ async function main() {
           check(`${r.file} exists and is not empty`, !!st && st.size > 200, st ? `${st.size} bytes` : "missing");
         }
       }
+      // One stylesheet version, everywhere. A page that carries its own copy of the version is how
+      // the guides came to point at a site.css that no longer existed: every other check still passed.
+      const home = await readFile(join(DIST, "index.html"), "utf8").catch(() => "");
+      const pinned = {};
+      for (const m of home.matchAll(/\/assets\/([\w.-]+\.css)\?v=([0-9a-f]+)/g)) pinned[m[1]] = m[2];
+      check("the home page pins a version for every stylesheet", Object.keys(pinned).length > 0, JSON.stringify(pinned));
+
+      const pages = [];
+      const walk = async (dir) => {
+        for (const e of await readdir(dir, { withFileTypes: true })) {
+          const p = join(dir, e.name);
+          if (e.isDirectory()) await walk(p);
+          else if (e.name.endsWith(".html")) pages.push(p);
+        }
+      };
+      await walk(DIST);
+      const drift = [];
+      for (const f of pages) {
+        const body = await readFile(f, "utf8");
+        for (const m of body.matchAll(/\/assets\/([\w.-]+\.css)\?v=([0-9a-f]+)/g)) {
+          const want = pinned[m[1]];
+          if (want && m[2] !== want) drift.push(`${relative(DIST, f)} asks for ${m[1]}?v=${m[2]}, the home page pins ${want}`);
+        }
+      }
+      check(`all ${pages.length} pages pin the same stylesheet versions as the home page`, drift.length === 0,
+        drift.slice(0, 3).join("; ") + (drift.length > 3 ? ` (+${drift.length - 3} more)` : ""));
+
       for (const r of SITE_FILES) {
         const p = join(DIST, r.file);
         const st = await stat(p).catch(() => null);
