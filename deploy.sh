@@ -24,7 +24,7 @@ SITE_URL="${SITE_URL:-https://mintkash.com}"
 # The Adsterra banner. A page that should carry the unit and does not fails the deploy, and so does a
 # page carrying two: atOptions is a global. The excluded paths are the ones that must never carry an
 # ad - the app page and the download path, the legal pages, and the error page.
-AD_KEY="${AD_KEY:-d42aaba8efe992786566f3f702460ad7}"
+AD_KEY="${AD_KEY:-00b0e1202d45dc9b8a2254b54bf39123}"
 AD_EXCLUDE="${AD_EXCLUDE:-app,terms,privacy,contact,404.html}"
 API="https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/pages/projects"
 
