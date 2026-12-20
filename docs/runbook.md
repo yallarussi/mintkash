@@ -130,9 +130,13 @@ runs with the values that were in place when it was deployed). To open it: remov
 to `0`, and redeploy. The signup page shows a "testers only" note to everyone while it is closed, and the
 gate fails if that note is visible, so a closed door cannot ship silently.
 
-`SIGNUP_OPEN` is **retired**. It was the old flag, it is ignored by the code, and the `0` still sitting in
-the production project does nothing. Do not bring it back: a door that closes because someone forgot to
-set a variable is a door nobody can trust.
+`SIGNUP_OPEN` is **retired**, the code ignores it, and it was **deleted from the production project on
+2026-12-20**, together with `PAYOUTS_OPEN`. Both were still sitting there at `0`. The current worker never
+reads either one, so they were inert - but a rollback to a deployment from before the change would have
+read them and quietly closed signup and payouts at the exact moment someone was trying to restore
+service. A dead flag that a rollback revives is worse than a live one, which is why they are gone rather
+than left alone. Do not bring either back: a door that closes because someone forgot to set a variable is
+a door nobody can trust.
 
 ### The rule that holds the whole thing up
 
@@ -218,6 +222,24 @@ unverified accounts from one ASN is the shape of automation; a few from differen
 This is the only path where a user's money leaves the platform, and the only one where a mistake costs
 cash rather than points. Read the whole section before changing anything in it.
 
+### What a payout actually is
+
+**A withdrawal request writes a row. Nothing pays it out.**
+
+`POST /api/withdraw` inserts into `withdrawals` with `status='requested'` and returns. There is no rail,
+no queue worker and no automatic transfer: the platform holds no connection to InstaPay or Vodafone Cash.
+The money moves when a human moves it. They open `/admin` with the admin token, send the money by hand,
+and record the reference; that sets `status='paid'` and, in the same batch, writes the ledger row
+`-amount, kind='withdraw', ref='wd:<id>'`. Until that moment the user's balance is untouched and their
+request is waiting.
+
+So the `payout_stuck:<id>` alert past 24 hours means **go and pay this one**. It does not mean the system
+will pay it, and it is not evidence of a transfer that never started.
+
+The site says the same thing in the same terms: withdrawals are open from 50 EGP, the request is
+reviewed, the transfer is made, and no fixed time is promised. If this paragraph and the copy ever
+disagree, one of them is lying to the next person who reads it.
+
 ### Opening and closing payouts
 
 Payouts are **open by default**, the same shape as signup. The code checks `PAYOUTS_CLOSED` and nothing
@@ -225,9 +247,10 @@ else: unset or anything other than `"1"` means open, `PAYOUTS_CLOSED="1"` closes
 is refused with "Withdrawals are not open yet." Closing and opening both need a redeploy, because a Pages
 deployment runs with the values that were in place when it was deployed.
 
-`PAYOUTS_OPEN` is **retired** and ignored. It was the old flag, and the `0` still sitting in the
-production project does nothing. Do not bring it back: signup is open to everyone, so a payout door that
-closes because a variable is missing or stale only catches people after they have done the work.
+`PAYOUTS_OPEN` is **retired** and ignored, and it was deleted from the production project on 2026-12-20
+(see the signup section for why a dead flag is worth deleting). Do not bring it back: signup is open to
+everyone, so a payout door that closes because a variable is missing or stale only catches people after
+they have done the work.
 
 While payouts are open, a request that nobody pays for 24 hours raises a `payout_stuck:<id>` alert, which
 emails. That alert keys on the withdrawal's status and age, not on this flag, so it works whichever way
