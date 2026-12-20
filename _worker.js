@@ -2178,6 +2178,11 @@ async function handleHealth(env) {
       }
       out.tr24h = tally;
     } catch (_) {}
+    // The postback ceilings, so a test can prove the guards instead of guessing at them.
+    out.trCaps = {
+      maxPoints: Number(env.TR_MAX_POINTS || 6000),
+      dailyPoints: Number(env.TR_DAILY_POINTS_CAP || 20000),
+    };
     out.ok = true;
   } catch (err) {
     out.db.error = String((err && err.message) || err);
@@ -2329,10 +2334,13 @@ async function handleTrPostback(env, request, url) {
   }
 
   // A signed call this large is a bug at the network or a leaked key, not a survey. Park it for a
-  // human and never credit it. Both ceilings are PROVISIONAL: they are guesses until TheoremReach
-  // gives a real Egyptian CPI, and they reject rather than clamp because a clamped credit is a
-  // number nobody can explain afterwards. TR_MAX_POINTS / TR_DAILY_POINTS_CAP override them.
-  const maxPoints = Number(env.TR_MAX_POINTS || 5000);
+  // human and never credit it. The per-postback ceiling is the largest single survey the product
+  // advertises (6,000 points = 180 EGP): a cap below what we promise would refuse a real user's real
+  // completion and blame them for it. The anti-abuse work is the signature check and the per-user
+  // daily cap, not this number. Both ceilings reject rather than clamp, because a clamped credit is a
+  // number nobody can explain afterwards. TR_MAX_POINTS / TR_DAILY_POINTS_CAP override them, and
+  // staging raises both so the suite can fund an account without fighting the guards.
+  const maxPoints = Number(env.TR_MAX_POINTS || 6000);
   if (Number.isFinite(maxPoints) && maxPoints > 0 && reward > maxPoints) {
     await env.DB.prepare("INSERT INTO tr_orphans(transaction_id,reward,partner_id,payload,reason,created_at) VALUES(?,?,?,?,?,?)")
       .bind(transactionId, reward, partnerId || null, url.toString().slice(0, 500), "over_cap", nowIso()).run();

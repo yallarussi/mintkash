@@ -195,6 +195,9 @@ async function main() {
   check("health returns 200", h.status === 200, `status ${h.status}`);
   check("health reports ok", !!(h.json && h.json.ok), JSON.stringify(h.json).slice(0, 200));
   check("health reports the database reachable", !!(h.json && h.json.db && h.json.db.ok), JSON.stringify(h.json && h.json.db));
+  const TR_CAPS = (h.json && h.json.trCaps) || {};
+  check("health reports the postback ceilings", Number(TR_CAPS.maxPoints) > 0 && Number(TR_CAPS.dailyPoints) > 0,
+    JSON.stringify(TR_CAPS));
   if (EXPECT_COMMIT) {
     check("deployed commit matches the one being promoted", h.json && h.json.commit === EXPECT_COMMIT,
       `deployed ${h.json && h.json.commit} expected ${EXPECT_COMMIT}`);
@@ -298,6 +301,30 @@ async function main() {
   const orphanish = await creditViaPostback(a.id, 50);
   check("it still credits the user", orphanish.json && orphanish.json.status === "credited", JSON.stringify(orphanish.json) + sigHint(orphanish));
   check("and says it was credited without a session", orphanish.json && orphanish.json.unmatched === true, JSON.stringify(orphanish.json));
+
+  section("the postback guards");
+  // A test that funds an account by defeating its own ceiling is testing the ceiling, not the payout.
+  // So the ceiling is proven here, on purpose, once.
+  const balBeforeCap = (await balance(a)).available;
+  const overCapPostback = await creditViaPostback(a.id, Number(TR_CAPS.maxPoints) + 1);
+  check("a postback above the per-postback ceiling is parked, not credited",
+    overCapPostback.json && overCapPostback.json.status === "over_cap", JSON.stringify(overCapPostback.json) + sigHint(overCapPostback));
+  const balAfterCap = (await balance(a)).available;
+  check("and it leaves the balance untouched", balAfterCap === balBeforeCap, `${balBeforeCap} -> ${balAfterCap}`);
+
+  const capUser = await newUser("cap2");
+  const perCall = Number(TR_CAPS.maxPoints);
+  let dailyHit = null;
+  for (let i = 0; i < 6 && !dailyHit; i++) {
+    const r = await creditViaPostback(capUser.id, perCall);
+    if (r.json && r.json.status === "over_daily_cap") dailyHit = { i, r };
+  }
+  check("a user over the daily ceiling is refused, and told which ceiling",
+    !!dailyHit, dailyHit ? JSON.stringify(dailyHit.r.json) : `no over_daily_cap after 6 credits of ${perCall} points`);
+  const capBal2 = await balance(capUser);
+  check("the refused credit is not in the balance",
+    !dailyHit || capBal2.available <= Number(TR_CAPS.dailyPoints) * PIASTERS_PER_POINT,
+    `available ${capBal2.available}`);
 
   section("reversal");
   const balBeforeRev = (await balance(a)).available;
@@ -435,6 +462,30 @@ async function main() {
     check("a second click on the same payout does not debit twice",
       ap2.status === 303 && balPaid2.total === balPaid.total, `total ${balPaid.total} -> ${balPaid2.total}`);
   }
+
+  section("two payout requests at the same moment");
+  const par = await newUser("par");
+  let parBal = await balance(par);
+  let parGuard = 0;
+  while (parBal.available < 12000 && parGuard < 6) {
+    await creditViaPostback(par.id, 4000);
+    parBal = await balance(par);
+    parGuard += 1;
+  }
+  check("the racing account is funded", parBal.available >= 12000, `available ${parBal.available}`);
+  const race = await Promise.all([
+    req("POST", "/api/withdraw", { form: true, jar: par.jar, body: { amount: "50", method: "instapay", wallet: `r1-${uniq()}@instapay`, full_name: "Race Test One" } }),
+    req("POST", "/api/withdraw", { form: true, jar: par.jar, body: { amount: "50", method: "instapay", wallet: `r2-${uniq()}@instapay`, full_name: "Race Test Two" } }),
+  ]);
+  const okCount = race.filter((r) => r.status === 303 && String(r.location).includes("ok=1")).length;
+  const parList = await req("GET", "/api/v1/withdrawals", { jar: par.jar });
+  const parRows = (parList.json && parList.json.requests) || [];
+  check("two simultaneous requests produce exactly one payout", okCount === 1 && parRows.length === 1,
+    `ok=${okCount} rows=${parRows.length} statuses=${race.map((r) => r.status).join(",")}`);
+  const loser = race.find((r) => !String(r.location || "").includes("ok=1"));
+  const loserMsg = decodeURIComponent(String((loser && loser.location) || ""));
+  check("and the other is answered with the rule, not a 500",
+    !!loser && loser.status === 303 && /24 hours|24 ساعة/.test(loserMsg), `${loser && loser.status} ${loserMsg}`);
 
   section("the monthly payout cap");
   const capU = await newUser("cap");

@@ -22,6 +22,7 @@ const REFUSAL_ALERT = 25;       // a person mistyping a number twice never gets 
 const REFUSAL_COOLDOWN_MIN = 60; // one line an hour at most, by design
 const CAIRO_OFFSET_H = 2;       // Egypt has had no DST since 2015
 const STUCK_PAYOUT_H = 24;
+const PAYOUT_WAIT_MIN = 15;     // a request nobody has touched for a quarter of an hour gets its own line
 
 const nowIso = () => new Date().toISOString();
 const iso = (ms) => new Date(ms).toISOString();
@@ -372,6 +373,21 @@ async function collect(env) {
       "Approve or fail it in /admin, or the user waits with no answer.",
     ]);
   }
+  // Fifteen minutes is the first knock, not the escalation: with payouts open, a request that nobody
+  // has looked at is a person wondering whether they have been robbed. The 24-hour critical below is
+  // the escalation, and a request past 24 hours is in both lists.
+  const waiting = await env.DB.prepare(
+    "SELECT id, user_id, amount, method, created_at FROM withdrawals WHERE status='requested' AND created_at < ? ORDER BY created_at ASC LIMIT 20"
+  ).bind(ago(PAYOUT_WAIT_MIN)).all();
+  snapshot.checks.payoutsWaiting = waiting.results || [];
+  for (const w of waiting.results || []) {
+    const mins = Math.round((Date.now() - Date.parse(w.created_at)) / 60000);
+    add(`payout_waiting:${w.id}`, "warning", `payout #${w.id} waiting ${mins} min: ${(w.amount / 100).toFixed(2)} EGP by ${w.method}`, [
+      `${(w.amount / 100).toFixed(2)} EGP by ${w.method} to user ${w.user_id}, requested ${w.created_at}`,
+      "Nobody has paid or failed it yet. Pay it in /admin and record the transfer reference, or fail it with a reason.",
+    ]);
+  }
+
   const failed = await env.DB.prepare(
     "SELECT id, user_id, amount, method, fail_reason, created_at FROM withdrawals WHERE status='failed' AND decided_at>=? ORDER BY id DESC LIMIT 10"
   ).bind(since).all();
