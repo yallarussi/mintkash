@@ -196,7 +196,7 @@ puts its balance back.
 | Email | Phone | Code | Balance | What it is for |
 | --- | --- | --- | --- | --- |
 | `seed-test@mintkash.test` | `01000000009` | `111111` | 9.00 EGP | under the 50 EGP minimum: exercises the refusal |
-| `seed-payout@mintkash.test` | `01000000008` | `222222` | 100.00 EGP | can request a payout |
+| `seed-payout@mintkash.test` | `01000000008` | `222222` | 200.00 EGP | can request a payout, and a second attempt after a 50 EGP payout still clears the 100 EGP minimum, so the 24-hour rule is what refuses it |
 
 **The phone number is required and must match the table.** `/signup` takes email and phone together;
 an existing email with a different phone answers 409 and never shows the code field, which looks like

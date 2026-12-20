@@ -30,7 +30,10 @@ if (!ACCOUNT || !DB || !TOKEN) {
 // the payout path itself can be walked. Both are marked by "seed-test" in the address and by status qa.
 const ACCOUNTS = [
   { email: "seed-test@mintkash.test", phone: "01000000009", code: "111111", piasters: 900, ref: "SEEDMK", note: "below the 50 EGP minimum, cannot withdraw" },
-  { email: "seed-payout@mintkash.test", phone: "01000000008", code: "222222", piasters: 10000, ref: "SEEDPO", note: "100 EGP, can request a payout", resetWithdrawals: true },
+  // 200 EGP, not 100: a 50 EGP first payout leaves 150, so a second request of 100 EGP gets past the
+  // 100 EGP minimum and the available balance and can only fail on the 24-hour rule. At 100 EGP the
+  // second attempt would be refused by the minimum instead, which proves the wrong rule.
+  { email: "seed-payout@mintkash.test", phone: "01000000008", code: "222222", piasters: 20000, ref: "SEEDPO", note: "200 EGP, can request a payout and still clear the second minimum", resetWithdrawals: true },
 ];
 const now = new Date().toISOString();
 
