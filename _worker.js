@@ -603,6 +603,9 @@ const shell = (title, body, extraHead = "", lang = "ar") => `<!DOCTYPE html>
   <a class="langsw" id="mk-lang" href="/lang/en">English</a>
 </div>
 ${body}
+<p class="muted" style="text-align:center;margin-top:22px;font-size:12.5px;line-height:2">
+  <a href="https://mintkash.com/guides/">الأرقام والشروط كاملة</a> · <a href="https://mintkash.com/faq/">أسئلة شائعة</a>
+</p>
 </div>
 <script>(function(){var a=document.getElementById('mk-lang');if(!a)return;
   if(document.documentElement.lang==='en'){a.textContent='العربية';a.href='/lang/ar';}})();</script>
