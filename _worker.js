@@ -207,6 +207,14 @@ async function ensureSchema(db) {
     "CREATE TABLE IF NOT EXISTS reversals(id INTEGER PRIMARY KEY AUTOINCREMENT, provider_tx TEXT UNIQUE, user_id INTEGER, amount INTEGER, clawed INTEGER, shortfall INTEGER, created_at TEXT NOT NULL)",
   ];
   await db.batch(stmts.map((q) => db.prepare(q)));
+  // Integrity guards. Both are races we can lose money on: a game round claimed twice, and two
+  // payout requests on the same day each checked against the same balance.
+  for (const sql of [
+    "CREATE UNIQUE INDEX IF NOT EXISTS ledger_game_once ON ledger(ref) WHERE kind='game'",
+    "CREATE UNIQUE INDEX IF NOT EXISTS withdrawals_one_per_day ON withdrawals(user_id, day) WHERE day IS NOT NULL",
+  ]) {
+    try { await db.prepare(sql).run(); } catch (_) {}
+  }
   // lightweight migrations: add columns if the table predates them
   for (const sql of [
     "ALTER TABLE users ADD COLUMN referred_by INTEGER",
@@ -1027,10 +1035,17 @@ async function handleGameFinish(env, request, userId) {
       reward = GAME_POINTS_PER_ROUND;
     }
   }
-  await env.DB.prepare("UPDATE game_sessions SET used_at=?, score_ms=?, reward=? WHERE nonce=?")
+  // Claim the round atomically. The check above ("row.used_at") is a read, and two parallel finishes
+  // can both pass it; only the UPDATE that finds used_at IS NULL wins, and only the winner credits.
+  const claim = await env.DB.prepare("UPDATE game_sessions SET used_at=?, score_ms=?, reward=? WHERE nonce=? AND used_at IS NULL")
     .bind(nowIso(), finalScore, reward, nonce).run();
+  const won = Number((claim && claim.meta && claim.meta.changes) || 0) === 1;
+  if (!won) {
+    await logEvent(env, userId, "game_race_lost", { nonce, reward });
+    return json({ ok: false, message: "الجولة دي اتسجلت قبل كده" }, 409);
+  }
   if (reward > 0) {
-    await env.DB.prepare("INSERT INTO ledger(user_id,delta,kind,ref,created_at) VALUES(?,?,?,?,?)")
+    await env.DB.prepare("INSERT OR IGNORE INTO ledger(user_id,delta,kind,ref,created_at) VALUES(?,?,?,?,?)")
       .bind(userId, ptsToPiasters(reward), "game", nonce, nowIso()).run();
     // النقاط بتظهر للمستخدم جوه صفحة اللعب نفسها. مفيش إشعار في الجرس:
     // الجرس معناه «فيه حاجة محتاجالك»، والنقطة مش كده.
@@ -1401,9 +1416,19 @@ async function handleWithdraw(env, request, userId, lang = "ar") {
   ).bind(walletNorm, userId).first();
   if (walletTaken) return back(L(lang, "رقم المحفظة ده مسجّل على حساب تاني. كل رقم محفظة لحساب واحد بس.", "That wallet is already on another account. One wallet per account."));
 
-  await env.DB.prepare(
-    "INSERT INTO withdrawals(user_id,amount,method,wallet,status,created_at,full_name,proofs_opt_in,day) VALUES(?,?,?,?,'requested',?,?,?,?)"
-  ).bind(userId, amount, method, wallet, nowIso(), fullName, optIn, today).run();
+  try {
+    await env.DB.prepare(
+      "INSERT INTO withdrawals(user_id,amount,method,wallet,status,created_at,full_name,proofs_opt_in,day) VALUES(?,?,?,?,'requested',?,?,?,?)"
+    ).bind(userId, amount, method, wallet, nowIso(), fullName, optIn, today).run();
+  } catch (err) {
+    // The unique index on (user_id, day) guards against two parallel requests both passing the
+    // balance check. A double-tap deserves the rule the UI already states, not a 500.
+    if (/UNIQUE/i.test(String((err && err.message) || err))) {
+      await logEvent(env, userId, "withdraw_blocked", { reason: "same_day", amount, method });
+      return back(L(lang, "سحبة واحدة كل 24 ساعة. جرّب بكرة.", "One payout per 24 hours. Try again tomorrow."));
+    }
+    throw err;
+  }
   await notify(env, userId, {
     kind: "withdraw",
     title: "طلب سحب اتسجل",
