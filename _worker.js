@@ -28,6 +28,11 @@
 // What that means for a user: the first payout minimum is 5,000 piasters (50 EGP), which is
 // 1,667 points, and every later payout minimum is 10,000 piasters (100 EGP), which is 3,334 points.
 const PIASTERS_PER_POINT = 3;
+// A payout is "open" from the moment the user asks until a human pays it or it fails.
+// ONE definition, used for the pending amount, for available (total minus open) and for the
+// monthly cap window. Do not write this list anywhere else in this file.
+const OPEN_WITHDRAWAL_STATUSES = ["requested", "pending", "approved"];
+const OPEN_STATUS_SQL = OPEN_WITHDRAWAL_STATUSES.map((s) => `'${s}'`).join(",");
 const MIN_FIRST_WITHDRAW = 5000;         // 50 EGP on a user's first payout
 const MIN_NEXT_WITHDRAW = 10000;         // 100 EGP after that
 const WITHDRAWALS_PER_DAY = 1;
@@ -1308,13 +1313,13 @@ async function userStats(env, userId) {
   const balanceRow = await env.DB.prepare("SELECT COALESCE(SUM(delta),0) AS b FROM ledger WHERE user_id=?").bind(userId).first();
   const surveyRow = await env.DB.prepare("SELECT COUNT(*) AS c FROM surveys WHERE user_id=?").bind(userId).first();
   const monthSpent = await env.DB.prepare(
-    "SELECT COALESCE(SUM(amount),0) AS s FROM withdrawals WHERE user_id=? AND status IN ('pending','approved','paid') AND created_at >= ?"
+    `SELECT COALESCE(SUM(amount),0) AS s FROM withdrawals WHERE user_id=? AND status IN (${OPEN_STATUS_SQL},'paid') AND created_at >= ?`
   ).bind(userId, new Date(Date.now() - 30 * 86400_000).toISOString()).first();
   const pending = await env.DB.prepare(
-    "SELECT COUNT(*) AS c FROM withdrawals WHERE user_id=? AND status IN ('requested','pending')"
+    `SELECT COUNT(*) AS c FROM withdrawals WHERE user_id=? AND status IN (${OPEN_STATUS_SQL})`
   ).bind(userId).first();
   const openAmount = await env.DB.prepare(
-    "SELECT COALESCE(SUM(amount),0) AS p FROM withdrawals WHERE user_id=? AND status IN ('requested','pending')"
+    `SELECT COALESCE(SUM(amount),0) AS p FROM withdrawals WHERE user_id=? AND status IN (${OPEN_STATUS_SQL})`
   ).bind(userId).first();
   const wCount = await env.DB.prepare("SELECT COUNT(*) AS c FROM withdrawals WHERE user_id=?").bind(userId).first();
   const refs = await env.DB.prepare("SELECT COUNT(*) AS c FROM referrals WHERE referrer_id=?").bind(userId).first();
@@ -1678,7 +1683,7 @@ function dayKey(d = new Date()) { return d.toISOString().slice(0, 10); }
 
 async function balanceData(env, userId) {
   const bal = await env.DB.prepare("SELECT COALESCE(SUM(delta),0) AS b FROM ledger WHERE user_id=?").bind(userId).first();
-  const pend = await env.DB.prepare("SELECT COALESCE(SUM(amount),0) AS p FROM withdrawals WHERE user_id=? AND status IN ('pending','approved')").bind(userId).first();
+  const pend = await env.DB.prepare(`SELECT COALESCE(SUM(amount),0) AS p FROM withdrawals WHERE user_id=? AND status IN (${OPEN_STATUS_SQL})`).bind(userId).first();
   const paid = await env.DB.prepare("SELECT COALESCE(SUM(amount),0) AS p FROM withdrawals WHERE user_id=? AND status='paid'").bind(userId).first();
   const moves = await env.DB.prepare("SELECT delta,kind,created_at FROM ledger WHERE user_id=? ORDER BY id DESC LIMIT 12").bind(userId).all();
   const total = bal.b || 0;
