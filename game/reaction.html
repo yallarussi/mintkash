@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#0b0f14">
+<title>رد فعل · MintKash</title>
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{height:100%;margin:0;overflow:hidden;background:#0b0f14;color:#eef3f8;
+  font-family:system-ui,-apple-system,"Segoe UI",Roboto,Tahoma,Arial,sans-serif;font-size:17px;
+  user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;touch-action:none;overscroll-behavior:none}
+#wrap{position:fixed;inset:0;display:flex;flex-direction:column;
+  padding:calc(10px + env(safe-area-inset-top)) 14px calc(14px + env(safe-area-inset-bottom))}
+#bar{height:8px;border-radius:99px;background:#1b2530;overflow:hidden;flex:0 0 auto}
+#barFill{height:100%;width:100%;background:#3ddc97;transition:width .12s linear}
+#hud{display:flex;justify-content:space-between;align-items:center;margin-top:10px;font-weight:800;font-size:15px;flex:0 0 auto}
+#hud .pill{border:1px solid #25313d;border-radius:99px;padding:5px 12px;color:#8fa3b8;font-size:13px}
+#arena{position:relative;flex:1;margin-top:12px;border-radius:20px;background:#0f1620;border:1px solid #1b2530;overflow:hidden}
+.screen{position:absolute;inset:0;display:none;flex-direction:column;align-items:center;justify-content:center;
+  gap:14px;text-align:center;padding:24px;background:#0b0f14;z-index:5}
+.screen.on{display:flex}
+h1{font-size:clamp(30px,9vw,42px);margin:0;font-weight:900;letter-spacing:-.5px}
+p{margin:0;color:#8fa3b8;font-size:15px;line-height:1.6;max-width:30ch}
+.big{font-size:clamp(48px,15vw,72px);font-weight:900;line-height:1;color:#3ddc97}
+.btn{appearance:none;border:0;border-radius:999px;padding:16px 40px;font-size:19px;font-weight:900;
+  font-family:inherit;background:linear-gradient(145deg,#12B981,#0A8A5F);color:#fff;box-shadow:0 8px 24px rgba(10,138,95,.28)}
+.btn:active{transform:scale(.97)}
+#target{position:absolute;width:76px;height:76px;border-radius:50%;display:none;
+  background:radial-gradient(circle at 35% 30%,#7ef7c4,#22b87b 70%);
+  box-shadow:0 0 0 6px rgba(61,220,151,.16),0 10px 26px rgba(0,0,0,.45);z-index:3}
+#target.on{display:block}
+#target::after{content:"";position:absolute;inset:26px;border-radius:50%;background:rgba(4,21,14,.35)}
+#count{position:absolute;inset:0;display:none;align-items:center;justify-content:center;
+  font-size:96px;font-weight:900;color:#3ddc97;z-index:6;background:rgba(11,15,20,.86)}
+#count.on{display:flex}
+#flash{position:absolute;inset:0;background:#3ddc97;opacity:0;pointer-events:none;z-index:2;transition:opacity .18s}
+.back{position:fixed;z-index:99;top:calc(8px + env(safe-area-inset-top));left:calc(8px + env(safe-area-inset-left));
+  width:38px;height:38px;border-radius:999px;display:grid;place-items:center;text-decoration:none;
+  font:900 20px/1 system-ui;background:rgba(255,255,255,.14);color:#eef3f8}
+#mk-out{color:#3ddc97}
+</style>
+</head>
+<body>
+<a class="back" href="/play" aria-label="رجوع">×</a>
+<div id="wrap">
+  <div id="bar"><div id="barFill"></div></div>
+  <div id="hud"><span>الوقت <b id="left">30</b>ث</span><span class="pill">النتيجة: <b id="score">0</b></span></div>
+  <div id="arena">
+    <div id="flash"></div>
+    <div id="target"></div>
+    <div id="count">3</div>
+    <section class="screen on" id="s-start">
+      <h1>رد فعل</h1>
+      <p>دوس على الدايرة الخضرا بأسرع ما تقدر قبل ما تختفي. عندك 30 ثانية.</p>
+      <p id="best" style="font-size:13px">أحسن نتيجة ليك: لسه مفيش</p>
+      <button class="btn" id="startBtn">يلا نبدأ</button>
+    </section>
+    <section class="screen" id="s-end">
+      <p style="color:#eef3f8;font-weight:800;font-size:19px">خلصت الـ30 ثانية</p>
+      <div class="big" id="endScore">0</div>
+      <p>هدف اتضرب</p>
+      <p id="endBest" style="font-size:13px"></p>
+      <button class="btn" id="againBtn">تاني</button>
+    </section>
+  </div>
+</div>
+<script>
+(function(){
+  'use strict';
+  var ROUND_MS = 30000, FIRST_LIFE = 950, LAST_LIFE = 650;
+  var sStart = document.getElementById('s-start'), sEnd = document.getElementById('s-end');
+  var target = document.getElementById('target'), countEl = document.getElementById('count');
+  var scoreEl = document.getElementById('score'), leftEl = document.getElementById('left');
+  var barFill = document.getElementById('barFill'), flash = document.getElementById('flash');
+  var endScore = document.getElementById('endScore'), endBest = document.getElementById('endBest');
+  var bestEl = document.getElementById('best');
+  var hits = 0, running = false, endsAt = 0, lifeTimer = 0, tickTimer = 0, currentLife = FIRST_LIFE;
+
+  function best(){ try { return Number(localStorage.getItem('mk_reaction_best') || 0); } catch(e){ return 0; } }
+  function saveBest(v){ try { localStorage.setItem('mk_reaction_best', String(v)); } catch(e){} }
+  function paintBest(){
+    var b = best();
+    bestEl.textContent = b > 0 ? ('أحسن نتيجة ليك: ' + b + ' هدف') : 'أحسن نتيجة ليك: لسه مفيش';
+  }
+  paintBest();
+
+  function place(){
+    var a = document.getElementById('arena').getBoundingClientRect();
+    var pad = 12, size = target.offsetWidth || 76;
+    var x = pad + Math.random() * Math.max(1, a.width - size - pad * 2);
+    var y = pad + Math.random() * Math.max(1, a.height - size - pad * 2);
+    target.style.left = x + 'px';
+    target.style.top = y + 'px';
+  }
+  function pop(){
+    if (!running) return;
+    var left = endsAt - performance.now();
+    if (left <= 0) return;
+    var prog = 1 - (left / ROUND_MS);
+    currentLife = Math.round(FIRST_LIFE - (FIRST_LIFE - LAST_LIFE) * prog);
+    place();
+    target.classList.add('on');
+    clearTimeout(lifeTimer);
+    lifeTimer = setTimeout(function(){
+      target.classList.remove('on');
+      if (running) setTimeout(pop, 120);
+    }, currentLife);
+  }
+  function hit(){
+    if (!running || !target.classList.contains('on')) return;
+    hits++;
+    scoreEl.textContent = String(hits);
+    target.classList.remove('on');
+    flash.style.opacity = '0.22';
+    setTimeout(function(){ flash.style.opacity = '0'; }, 90);
+    if (navigator.vibrate) { try { navigator.vibrate(12); } catch(e){} }
+    clearTimeout(lifeTimer);
+    pop();
+  }
+  target.addEventListener('pointerdown', function(e){ e.preventDefault(); hit(); }, { passive: false });
+
+  function tick(){
+    var left = Math.max(0, endsAt - performance.now());
+    leftEl.textContent = String(Math.ceil(left / 1000));
+    barFill.style.width = (left / ROUND_MS * 100).toFixed(1) + '%';
+    if (left <= 0) { finish(); return; }
+    tickTimer = requestAnimationFrame(tick);
+  }
+  function finish(){
+    if (!running) return;
+    running = false;
+    cancelAnimationFrame(tickTimer);
+    clearTimeout(lifeTimer);
+    target.classList.remove('on');
+    countEl.classList.remove('on');
+    var b = best();
+    if (hits > b) { saveBest(hits); }
+    paintBest();
+    endScore.textContent = String(hits);
+    endBest.textContent = hits > b ? 'رقم قياسي جديد!' : ('أحسن نتيجة ليك: ' + Math.max(b, hits) + ' هدف');
+    sEnd.classList.add('on');
+    if (window.MKReport) window.MKReport(hits);
+  }
+  function start(){
+    if (window.MKRound) window.MKRound();
+    hits = 0; scoreEl.textContent = '0';
+    sStart.classList.remove('on'); sEnd.classList.remove('on');
+    var o = document.getElementById('mk-out'); if (o) o.remove();
+    var n = 3;
+    countEl.textContent = String(n);
+    countEl.classList.add('on');
+    var iv = setInterval(function(){
+      n--;
+      if (n > 0) { countEl.textContent = String(n); return; }
+      clearInterval(iv);
+      countEl.textContent = 'يلا!';
+      setTimeout(function(){
+        countEl.classList.remove('on');
+        running = true;
+        endsAt = performance.now() + ROUND_MS;
+        barFill.style.width = '100%';
+        tick();
+        pop();
+      }, 450);
+    }, 700);
+  }
+  document.getElementById('startBtn').addEventListener('click', start);
+  document.getElementById('againBtn').addEventListener('click', function(){ sEnd.classList.remove('on'); start(); });
+})();
+</script>
+</body>
+</html>
