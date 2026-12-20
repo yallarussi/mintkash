@@ -463,12 +463,14 @@ async function main() {
     const revF = await req("POST", revUrlF.replace(BASE, ""), {
       body: { data: { event_type: "reversal", user_id: f.id, reversed_transactions: [{ transaction_id: fCredit.tx }] } },
     });
+    // The events endpoint answers with one entry per reversed transaction.
+    const revRow = (revF.json && revF.json.transactions && revF.json.transactions[0]) || {};
     check("a reversal of the survey that was already paid out is accepted",
-      revF.json && revF.json.status === "reversed", JSON.stringify(revF.json) + sigHint(revF));
-    check("it claws only what is still there", revF.json && revF.json.clawed === fAfterPay.available,
-      `clawed ${revF.json && revF.json.clawed}, had ${fAfterPay.available}`);
-    check("and records the rest as a shortfall", revF.json && revF.json.shortfall === MIN_FIRST_WITHDRAW,
-      `shortfall ${revF.json && revF.json.shortfall}`);
+      revF.json && revF.json.handled === "reversal" && revRow.status === "reversed", JSON.stringify(revF.json) + sigHint(revF));
+    check("it claws only what is still there", revRow.clawed === fAfterPay.available,
+      `clawed ${revRow.clawed}, had ${fAfterPay.available}`);
+    check("and records the rest as a shortfall", revRow.shortfall === MIN_FIRST_WITHDRAW,
+      `shortfall ${revRow.shortfall}`);
     const fZero = await balance(f);
     check("the balance stops at zero and never goes below", fZero.total === 0 && fZero.available === 0,
       `total ${fZero.total} available ${fZero.available}`);
