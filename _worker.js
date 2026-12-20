@@ -18,6 +18,15 @@
 
 // ---- money model (decided 20 Dec 2026): 1000 points = 30 EGP, so 1 point = 3 piasters.
 // Every amount below is piasters, every user-facing amount is points; the conversion is exact.
+//
+// PIASTERS_PER_POINT is the only name for the rate in this file. Every path that turns points
+// into money reads it through ptsToPiasters(); nothing else may define a rate.
+//
+// The conversion happens when points are CREDITED, not when money is withdrawn: the ledger,
+// the balance and the withdrawal record are all in piasters. The withdrawal form takes an EGP
+// amount and checks it against a piaster balance, so the rate never enters that path.
+// What that means for a user: the first payout minimum is 5,000 piasters (50 EGP), which is
+// 1,667 points, and every later payout minimum is 10,000 piasters (100 EGP), which is 3,334 points.
 const PIASTERS_PER_POINT = 3;
 const MIN_FIRST_WITHDRAW = 5000;         // 50 EGP on a user's first payout
 const MIN_NEXT_WITHDRAW = 10000;         // 100 EGP after that
@@ -870,7 +879,6 @@ const GAMES = {
 };
 // اللعب بيدّي نقاط، مش فلوس. التحويل من نقطة لقرش موجود تحت وبيتفعّل لما يبقى فيه إيراد إعلاني حقيقي.
 const GAME_POINTS_PER_ROUND = 5;         // نقاط الجولة الواحدة — ثابتة ومعلنة
-const POINT_VALUE_PIASTERS = PIASTERS_PER_POINT; // 1 نقطة = 3 قروش (1000 نقطة = 30 جنيه)
 const GLOBAL_DAILY_POINTS_CAP = 500;     // سقف عام لكل المستخدمين في اليوم
 const GLOBAL_DAILY_PIASTERS_CAP = 3000;  // سقف 30 جنيه مكافآت ألعاب في اليوم لكل المنصة
 const GAME_ROUNDS_PER_DAY = 3;     // أقصى جولات بتدّي نقاط في اليوم لكل مستخدم
@@ -909,12 +917,6 @@ async function gameToken(env, userId, slug) {
     "INSERT INTO game_sessions(user_id,nonce,issued_at,expires_at,created_at,game) VALUES(?,?,?,?,?,?)"
   ).bind(userId, nonce, issuedAt, expires, nowIso(), game).run();
   return { nonce, sig, expires_at: expires, game };
-}
-
-function pointsToPiasters(points) {
-  // معطّل دلوقتي: POINT_VALUE_PIASTERS = 0. لما يبقى فيه إيراد، الرقم ده هو اللي بيتحكم في التحويل.
-  if (!POINT_VALUE_PIASTERS) return 0;
-  return Math.floor(points * POINT_VALUE_PIASTERS);
 }
 
 async function globalPointsToday(env) {
@@ -997,7 +999,7 @@ async function handleGameFinish(env, request, userId) {
       note = "وصلت لحد جولات النهاردة. ارجع بكرة.";
     } else if (usedGlobally >= GLOBAL_DAILY_POINTS_CAP) {
       note = "وصلنا لسقف نقاط النهاردة في التطبيق كله. النقاط ترجع بكرة.";
-    } else if (GLOBAL_DAILY_PIASTERS_CAP > 0 && pointsToPiasters(usedGlobally + GAME_POINTS_PER_ROUND) > GLOBAL_DAILY_PIASTERS_CAP) {
+    } else if (GLOBAL_DAILY_PIASTERS_CAP > 0 && ptsToPiasters(usedGlobally + GAME_POINTS_PER_ROUND) > GLOBAL_DAILY_PIASTERS_CAP) {
       note = "وصلنا لسقف مكافآت النهاردة. ارجع بكرة.";
     } else {
       reward = GAME_POINTS_PER_ROUND;
