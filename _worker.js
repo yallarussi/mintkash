@@ -98,18 +98,30 @@ const dirOf = (lang) => (lang === "en" ? "ltr" : "rtl");
 function cnt(n, lang, ar, en) {
   const v = Number(n || 0);
   if (lang === "en") return `${num(v)} ${v === 1 ? en.one : en.many}`;
+  if (v === 0) return `${num(0)} ${ar.zero}`;
   if (v === 1) return ar.one;
   if (v === 2) return ar.two;
   if (v >= 3 && v <= 10) return `${num(v)} ${ar.few}`;
   return `${num(v)} ${ar.many}`;
 }
 const FORMS = {
-  survey: { ar: { one: "استبيان واحد", two: "استبيانان", few: "استبيانات", many: "استبيانًا" }, en: { one: "survey", many: "surveys" } },
-  point: { ar: { one: "نقطة واحدة", two: "نقطتان", few: "نقاط", many: "نقطة" }, en: { one: "point", many: "points" } },
-  friend: { ar: { one: "صاحب واحد", two: "صاحبان", few: "أصدقاء", many: "صاحبًا" }, en: { one: "friend", many: "friends" } },
-  day: { ar: { one: "يوم واحد", two: "يومان", few: "أيام", many: "يومًا" }, en: { one: "day", many: "days" } },
-  payout: { ar: { one: "سحبة واحدة", two: "سحبتان", few: "سحبات", many: "سحبة" }, en: { one: "payout", many: "payouts" } },
+  survey: { ar: { zero: "استبيان", one: "استبيان واحد", two: "استبيانان", few: "استبيانات", many: "استبيانًا" }, en: { one: "survey", many: "surveys" } },
+  point: { ar: { zero: "نقطة", one: "نقطة واحدة", two: "نقطتان", few: "نقاط", many: "نقطة" }, en: { one: "point", many: "points" } },
+  friend: { ar: { zero: "صديق", one: "صديق واحد", two: "صديقان", few: "أصدقاء", many: "صديقًا" }, en: { one: "friend", many: "friends" } },
+  day: { ar: { zero: "يوم", one: "يوم واحد", two: "يومان", few: "أيام", many: "يومًا" }, en: { one: "day", many: "days" } },
+  payout: { ar: { zero: "سحبة", one: "سحبة واحدة", two: "سحبتان", few: "سحبات", many: "سحبة" }, en: { one: "payout", many: "payouts" } },
 };
+
+// "0 أيام متتالية", "يوم متتالي", "يومان متتاليان", "3 أيام متتالية", "11 يومًا متتاليًا"
+function daysInRow(n, lang) {
+  const v = Number(n || 0);
+  if (lang === "en") return `${num(v)} ${v === 1 ? "day" : "days"} in a row`;
+  if (v === 1) return "يوم متتالي";
+  if (v === 2) return "يومان متتاليان";
+  if (v >= 3 && v <= 10) return `${num(v)} أيام متتالية`;
+  if (v === 0) return "0 أيام متتالية";
+  return `${num(v)} يومًا متتاليًا`;
+}
 
 const both = (piasters, lang) => `${num(pts(piasters))} ${L(lang, "نقطة", "pts")} <span style="color:var(--muted);font-weight:600">(${egp(piasters)} ${L(lang, "جنيه", "EGP")})</span>`;
 
@@ -246,7 +258,8 @@ function nav(active, lang = "ar") {
   const links = NAV_ITEMS.map(([k, href, label]) =>
     `<a class="${active === k ? "on" : ""}" href="${href}">${lang === "en" ? (NAV_EN[k] || label) : label}</a>`).join("");
   const bell = '<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="#0B1F1A" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg>';
-  return `<div class="nav">${links}<a class="bell" href="/notifications" aria-label="التنبيهات">${bell}<span id="mk-badge" class="badge" hidden></span></a></div>
+  return `<div class="nav"><div class="navscroll">${links}</div><a class="bell" href="/notifications" aria-label="التنبيهات">${bell}<span id="mk-badge" class="badge" hidden></span></a></div>
+<script>(function(){var a=document.querySelector('.navscroll a.on');if(a&&a.scrollIntoView){try{a.scrollIntoView({inline:'center',block:'nearest'})}catch(e){}}})();</script>
 <script>(function(){fetch('/api/notifications/count').then(function(r){return r.json()}).then(function(j){
   var b=document.getElementById('mk-badge'); if(!b||!j||!j.count) return; b.textContent=j.count>9?'9+':String(j.count); b.hidden=false;
 }).catch(function(){});})();</script>`;
@@ -506,8 +519,10 @@ const shell = (title, body, extraHead = "", lang = "ar") => `<!DOCTYPE html>
   .pill{display:inline-block;font-size:12.5px;font-weight:800;padding:4px 10px;border-radius:999px;background:var(--wash);color:var(--mint-deep)}
   .err{background:#FDECEC;border:1px solid #F5C6C6;color:#8A2020;border-radius:12px;padding:10px 14px;font-size:14px;margin-top:14px}
   a{color:var(--mint-deep)}
-  .nav{display:flex;gap:8px;margin-bottom:16px}
-  .nav a{flex:1;text-align:center;padding:10px;border-radius:12px;background:#fff;border:1px solid var(--line);font-weight:800;font-size:14px;color:var(--muted);text-decoration:none}
+  .nav{display:flex;gap:8px;margin-bottom:16px;align-items:stretch}
+  .navscroll{display:flex;gap:6px;overflow-x:auto;flex:1 1 auto;min-width:0;scrollbar-width:none;-webkit-overflow-scrolling:touch;scroll-snap-type:x proximity}
+  .navscroll::-webkit-scrollbar{display:none}
+  .nav a{flex:0 0 auto;text-align:center;padding:10px 13px;border-radius:12px;background:#fff;border:1px solid var(--line);font-weight:800;font-size:13px;color:var(--muted);text-decoration:none;white-space:nowrap;scroll-snap-align:center}
   .nav a.on{background:var(--wash);color:var(--mint-deep);border-color:#CFEEDF}
   .chips{display:flex;gap:8px;margin-bottom:14px}
   .chip{padding:8px 14px;border-radius:999px;background:#fff;border:1px solid var(--line);font-size:13.5px;font-weight:700;color:var(--muted);text-decoration:none}
@@ -652,7 +667,7 @@ function dashboardPage(u, stats, withdrawals, daily, env, tasks, lang = "ar") {
   <div class="streakbox">
     <div style="flex:1">
       <div class="muted">${L(lang, "ستريكك", "Your streak")}</div>
-      <b>${cnt(daily.streak, lang, FORMS.day.ar, FORMS.day.en)}</b>
+      <b>${daysInRow(daily.streak, lang)}</b>
       <div class="muted">${daily.claimedToday
         ? L(lang, "استلمت مكافأة النهاردة. كمّل بكرة عشان الستريك يزيد.", "Today's reward is in. Come back tomorrow to keep the streak.")
         : L(lang, `مكافأة النهاردة ${num(daily.nextAmount)} نقطة مستنياك.`, `Today's ${num(daily.nextAmount)}-point reward is waiting.`)}</div>
@@ -1660,7 +1675,7 @@ function dailyPage(d, lang = "ar") {
   ${nav("daily", lang)}
   <div class="card">
     <div class="muted">${L(lang, "ستريكك", "Your streak")}</div>
-    <div class="balance">${cnt(d.streak, lang, FORMS.day.ar, FORMS.day.en)} <span style="font-size:16px;color:var(--muted)">${L(lang, "متتالي", "in a row")}</span></div>
+    <div class="balance">${daysInRow(d.streak, lang)}</div>
     <p class="muted" style="margin-top:6px">${L(lang, "كل يوم بتدخل فيه بتاخد مكافأة ثابتة، وبتكمّل الستريك. لو فوّت يوم، الستريك بيرجع من الأول.", "Every day you check in you get a fixed reward and the streak grows. Miss a day and the streak restarts.")}</p>
     ${d.claimedToday
       ? `<div class="hint" style="margin-top:14px">${L(lang, `استلمت ${num(d.todayAmount)} نقطة النهاردة. بكرة ${num(d.nextAmount)} نقطة لو دخلت واستلمت.`, `You collected ${num(d.todayAmount)} points today. ${num(d.nextAmount)} more tomorrow if you check in.`)}</div>`
