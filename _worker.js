@@ -1758,7 +1758,7 @@ function proofsPage(list, totals, lang = "ar") {
       <div class="muted" style="font-size:12.5px">${arDate(r.decided_at || r.created_at, lang)} · ${methodLabel(r.method, lang)}</div></div>
       <div class="amt">${egp(r.amount)} ${L(lang, "جنيه", "EGP")}</div></div>`).join("")
       : `<div style="text-align:center;padding:22px 8px">
-        <div style="font-size:34px;margin-bottom:8px">🧾</div>
+        <div style="margin-bottom:8px"><svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="#0A8A5F" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 3h14v18l-2.5-1.7L14 21l-2-1.6L10 21l-2.5-1.7L5 21z"/><path d="M9 8h6M9 12h6"/></svg></div>
         <p style="font-weight:800;margin-bottom:6px">${L(lang, "مفيش سحوبات مدفوعة لسه", "No payouts yet")}</p>
         <p class="muted">${L(lang,
           "مش هنحط أسماء أو أرقام وهمية عشان الصفحة تبان مليانة. أول ما ندفع لحد فعلًا، سحبته هتظهر هنا.",
