@@ -448,3 +448,8 @@ strong,b{font-weight:700}
 .rate-bar .vals{color:#fff}
 .rate-bar b{color:var(--accent);font-variant-numeric:tabular-nums}
 .rate-bar .dot{color:rgba(255,255,255,.26);margin-inline:7px}
+
+/* ---------------- ad slot (Adsterra 320x50) ---------------- */
+.ad-slot{display:flex;justify-content:center;margin-block:var(--sp-10) var(--sp-6);padding-inline:16px}
+.ad-inner{display:flex;justify-content:center;align-items:center;width:320px;max-width:100%;min-height:50px}
+.ad-inner:not(:has(iframe)){background:#F7F7F7;border:1px solid #ECECEC;border-radius:8px}

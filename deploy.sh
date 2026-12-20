@@ -21,6 +21,11 @@ PROD_URL="${PROD_URL:-https://app.mintkash.com}"
 # (verify_artifact -> deploy_one) ships it, so there is no deploy path that skips the check.
 SITE_PROJECT="${SITE_PROJECT:-mintkash}"
 SITE_URL="${SITE_URL:-https://mintkash.com}"
+# The Adsterra banner. A page that should carry the unit and does not fails the deploy, and so does a
+# page carrying two: atOptions is a global. The excluded paths are the ones that must never carry an
+# ad - the app page and the download path, the legal pages, and the error page.
+AD_KEY="${AD_KEY:-d42aaba8efe992786566f3f702460ad7}"
+AD_EXCLUDE="${AD_EXCLUDE:-app,terms,privacy,contact,404.html}"
 API="https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/pages/projects"
 
 red()   { printf '\033[31m%s\033[0m\n' "$*"; }
@@ -152,6 +157,12 @@ deploy_site() {
   echo "mintkash.com is currently serving ${before:0:8}"
 
   verify_artifact "$SITE_DIST" site
+
+  # A rebuild that regenerates the guides from templates drops the ad slot. Sign for it before upload.
+  say "ad units on the pages that should carry one"
+  python3 "$(cd "$(dirname "$0")" && pwd)/scripts/ad-slot.py" check "$SITE_DIST" \
+    --key "$AD_KEY" --exclude "$AD_EXCLUDE" || { red "the ad unit is missing or doubled; nothing uploaded"; exit 1; }
+
   deploy_one "$SITE_PROJECT" main "$SITE_DIST" site
 
   sleep 3
