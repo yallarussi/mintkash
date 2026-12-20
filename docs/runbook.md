@@ -64,8 +64,9 @@ Per-transaction detail only exists in that CSV; their reporting API gives per-da
 
 ## Alerts
 
-The watcher runs every 5 minutes and emails at most once per condition per 6 hours. Every alert names
-the endpoint, the user or the transaction.
+The watcher runs every 5 minutes and emails at most once per condition per 6 hours, except
+`code_refused_burst`, which is at most once an hour because the thing it counts is counted over an hour.
+Every alert names the endpoint, the user or the transaction.
 
 | Key | Meaning | First action |
 | --- | --- | --- |
@@ -81,9 +82,19 @@ the endpoint, the user or the transaction.
 | `orphan:<id>` | A valid completion we could not attach to any user | Find the user in the TR dashboard and credit them by hand |
 | `reversal_short:<tx>` | A reversal could not be taken in full | The balance was clamped at zero and the account flagged; decide whether to pursue |
 | `recon_missing` | Yesterday's reconciliation did not run by 10:00 Cairo | Check the worker's cron history and the TR credentials |
+| `code_refused_burst` | 25+ signup code refusals in the last hour, per account or per network | The caps are working, so this is not an outage. Look at the networks in the alert; if it is one address it is a script, if it is many it may be real users and the caps need raising |
 
 `GET /status` on the worker (header `X-Ops-Token: <ALERT_TOKEN>`) returns the whole current picture
 as JSON, including the last 7 reconciliations.
+
+### Why the signup refusals are counted separately
+
+A 429 on the signup form is the caps working, so it is not an error and it does not appear in the 4xx
+count. The app writes a `code_refused` event at each of the two cap returns in `_worker.js`, with the
+reason (`account_cap` or `ip_cap`), the network and the count that tripped it. `runWatch()` counts those
+over the last hour and says one line when the total reaches 25. The threshold is set so that a person who
+mistypes their number twice never reaches it: their own account cap is 6 an hour and the 60-second rule
+catches the rest. A script reaches 25 in under a minute.
 
 ### Banned stops earning. Flagged does not.
 
@@ -228,12 +239,8 @@ its own secrets) but you cannot deploy or read D1. Put a reminder in the calenda
 - **Client-side breakage.** If a page's JavaScript fails, the server still answers 200. The checks see
   the response, not the rendered page.
 - **A slow site.** Checks are pass/fail on status code; latency is recorded but not alerted on.
-- **A script hitting the signup form.** A 429 on signup is the caps working, so it is not an error and
-  it does not read as one in the 4xx count. The refusal is not recorded as an event either, so the
-  digest cannot say "the signup caps fired 40 times this hour". When it matters, it is a script rather
-  than a person, and that is the moment nobody is told. The fix, when someone is next in this code: log
-  a `code_refused` event with its reason at the two cap returns in `_worker.js`, then have `runWatch()`
-  count them per hour and put one line in the digest when the count crosses a threshold, at most once
-  an hour.
+- **A slow trickle against the signup form.** The caps are counted and alerted on as a burst (see
+  Alerts), but 20 refusals an hour every hour, from rotating addresses, stays under the threshold. A
+  patient script is not something a count can see.
 - **The watcher being wrong in the same way twice.** If the checks themselves are broken, they report
   healthy. The one guard is the daily email: no email means the reconciler did not run.

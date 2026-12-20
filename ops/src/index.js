@@ -17,6 +17,9 @@
 const enc = new TextEncoder();
 const WINDOW_MIN = 12;          // events lookback per pass; cron is every 5 minutes
 const ALERT_COOLDOWN_MIN = 360; // the same condition is emailed at most every 6 hours
+const REFUSAL_WINDOW_MIN = 60;  // the signup caps are counted over an hour, not over one pass
+const REFUSAL_ALERT = 25;       // a person mistyping a number twice never gets here; a script does in a minute
+const REFUSAL_COOLDOWN_MIN = 60; // one line an hour at most, by design
 const CAIRO_OFFSET_H = 2;       // Egypt has had no DST since 2015
 const STUCK_PAYOUT_H = 24;
 
@@ -238,8 +241,8 @@ async function fetchCode(url, expect) {
 async function collect(env) {
   const since = ago(WINDOW_MIN);
   const snapshot = { at: nowIso(), checks: {}, alerts: [] };
-  const add = (key, severity, title, lines) => {
-    snapshot.alerts.push({ key, severity, title, lines: lines || [] });
+  const add = (key, severity, title, lines, cooldownMin) => {
+    snapshot.alerts.push({ key, severity, title, lines: lines || [], cooldownMin: cooldownMin || null });
   };
 
   // 1. the public paths and the API
@@ -410,6 +413,30 @@ async function collect(env) {
     }
   }
 
+  // 9. the signup caps firing. A 429 on signup is the caps working, so it is not an error and it does
+  // not read as one in the 4xx count. What matters is a burst: a person who mistypes their number twice
+  // never reaches the threshold, a script does in a minute, and this is the only thing that would say so.
+  const refusals = await env.DB.prepare(
+    "SELECT meta, created_at FROM events WHERE name='code_refused' AND created_at>=? ORDER BY id DESC LIMIT 1000"
+  ).bind(ago(REFUSAL_WINDOW_MIN)).all();
+  const byReason = { account_cap: 0, ip_cap: 0 };
+  const nets = new Set();
+  for (const row of refusals.results || []) {
+    let m = {};
+    try { m = JSON.parse(row.meta || "{}"); } catch (_) {}
+    if (m.reason && byReason[m.reason] !== undefined) byReason[m.reason] += 1;
+    if (m.ip) nets.add(m.ip);
+  }
+  const refused = byReason.account_cap + byReason.ip_cap;
+  snapshot.checks.codeRefused = { total: refused, byReason, networks: nets.size, windowMinutes: REFUSAL_WINDOW_MIN };
+  if (refused >= REFUSAL_ALERT) {
+    add("code_refused_burst", "warning", `${refused} signup code refusals in the last hour`, [
+      `Per account: ${byReason.account_cap}, per network: ${byReason.ip_cap}, from ${nets.size} network(s).`,
+      "The caps are doing their job, so this is not an outage. This many in an hour is a script, not a person.",
+      "Leave the caps alone unless the traffic turns out to be real users, then raise CODE_PER_ACCOUNT_HOUR / CODE_PER_IP_HOUR.",
+    ], REFUSAL_COOLDOWN_MIN);
+  }
+
   snapshot.checks.counts = await env.DB.prepare(
     "SELECT (SELECT COUNT(*) FROM users) AS users, (SELECT COUNT(*) FROM surveys) AS surveys, " +
     "(SELECT COUNT(*) FROM withdrawals WHERE status IN ('requested','pending')) AS openPayouts, " +
@@ -425,7 +452,8 @@ async function runWatch(env, opts = {}) {
   const fresh = [];
   for (const a of snap.alerts) {
     const prev = await stateGet(env, "alert:" + a.key);
-    const recent = prev && Date.now() - new Date(prev.updated_at).getTime() < ALERT_COOLDOWN_MIN * 60000;
+    const cooldownMin = a.cooldownMin || ALERT_COOLDOWN_MIN;
+    const recent = prev && Date.now() - new Date(prev.updated_at).getTime() < cooldownMin * 60000;
     if (recent && !opts.force) continue;
     fresh.push(a);
   }
@@ -441,7 +469,7 @@ async function runWatch(env, opts = {}) {
     lines.push(`Counts: ${JSON.stringify(snap.checks.counts)}`);
     lines.push(`Health: ${JSON.stringify(snap.checks.health)}`);
     lines.push("");
-    lines.push("This is the monitoring worker. It emails once per condition per 6 hours.");
+    lines.push("This is the monitoring worker. It emails once per condition per 6 hours, except the signup-refusal line, which is at most once an hour.");
     email = await sendEmail(env, subject, lines.join("\n"));
     // Only start the cooldown once the mail actually went out. A broken alert channel must not look
     // like a delivered alert, or the next 6 hours are silent.

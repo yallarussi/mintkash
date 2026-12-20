@@ -64,6 +64,7 @@ async function signup(email, phone, { query = "", headers = {} } = {}) {
 // with the network budget already spent. The database exists only for these checks, so empty it first.
 await d1("DELETE FROM email_codes");
 await d1("DELETE FROM users");
+await d1("DELETE FROM events");
 
 console.log(`MintKash login-code caps against ${BASE} (account ${PER_ACCOUNT}/hour, network ${PER_IP}/hour)\n`);
 
@@ -88,6 +89,15 @@ const spoof = await signup(`caps-${uniq()}@mintkash.test`, "016" + rnd(8), {
 });
 check("a request cannot raise the cap by asking", spoof.status === 429, `status ${spoof.status}`);
 
+// 2b. Each refusal is recorded, because the watcher can only count what the app writes down. A 429 with
+// no row behind it is a refusal nobody will ever hear about.
+const reasonsNow = async () => {
+  const rows = await d1("SELECT meta FROM events WHERE name='code_refused' ORDER BY id DESC LIMIT 50");
+  return rows.map((r) => { try { return JSON.parse(r.meta || "{}").reason; } catch (_) { return null; } });
+};
+const netReasons = await reasonsNow();
+check("the network refusal is recorded with its reason", netReasons.includes("ip_cap"), netReasons.join(",") || "no rows");
+
 // 3. The per-account cap. Age the account's codes out of the 60-second window and up to the cap,
 //    so the next request for that account is refused by the account ceiling itself.
 const first = made[0];
@@ -102,6 +112,8 @@ for (let i = 0; i < PER_ACCOUNT; i++) {
 const perAccount = await signup(first.email, first.phone);
 check(`a ${PER_ACCOUNT + 1}rd+ code for one account inside the hour is refused`, perAccount.status === 429, `status ${perAccount.status}`);
 check("that refusal names the account, not the network", /الحساب|this account/.test(perAccount.text), perAccount.text.slice(0, 140));
+const acctReasons = await reasonsNow();
+check("the account refusal is recorded with its reason", acctReasons.includes("account_cap"), acctReasons.join(",") || "no rows");
 
 console.log(`\n${checks - failures}/${checks} checks passed`);
 if (failures) { console.log("\nFAILED: the caps do not behave as documented. Do not deploy."); process.exit(1); }

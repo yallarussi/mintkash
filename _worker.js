@@ -1226,12 +1226,14 @@ async function handleSignup(env, request, lang = "ar") {
     "SELECT COUNT(*) AS c FROM email_codes WHERE user_id=? AND created_at>=?"
   ).bind(userId, hourAgo).first();
   if ((perAccount && perAccount.c ? perAccount.c : 0) >= perAccountCap) {
+    await logEvent(env, userId, "code_refused", { reason: "account_cap", ip, count: perAccount.c, cap: perAccountCap });
     return err("بعتنا كودات كتير على الحساب ده. جرّب بعد شوية.", "Too many codes for this account in the last hour. Try again a little later.", 429);
   }
   const perIp = await env.DB.prepare(
     "SELECT COUNT(*) AS c FROM email_codes c JOIN users u ON u.id=c.user_id WHERE u.signup_ip=? AND c.created_at>=?"
   ).bind(ip, hourAgo).first();
   if ((perIp && perIp.c ? perIp.c : 0) >= perIpCap) {
+    await logEvent(env, userId, "code_refused", { reason: "ip_cap", ip, count: perIp.c, cap: perIpCap });
     return err("طلبات كتير من الشبكة دي. جرّب بعد شوية.", "Too many requests from this network. Try again a little later.", 429);
   }
 
