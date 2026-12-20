@@ -21,6 +21,7 @@ import { createServer } from "node:http";
 import { readFile, stat, readdir } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { join, extname, resolve, relative } from "node:path";
 import { tmpdir } from "node:os";
 import { mkdtemp, copyFile } from "node:fs/promises";
@@ -264,6 +265,22 @@ async function main() {
         }
         check(`every asset reference is versioned (${refs} refs in ${htmls.length} pages)`, bare.length === 0,
           bare.slice(0, 5).join(" | "));
+
+        // And the version has to be the hash of the file it points at. A ?v= that nobody recomputes is a
+        // year-long immutable cache entry for the wrong bytes: join.js changed and every page kept asking
+        // for the old hash, so the edge kept serving the old file and the change never reached anyone.
+        const stale = [];
+        for (const f of htmls) {
+          const body = await readFile(f, "utf8");
+          for (const m of body.matchAll(/\/assets\/([\w.-]+\.(?:css|js))\?v=([0-9a-f]+)/g)) {
+            const asset = join(DIST, "assets", m[1]);
+            if (!existsSync(asset)) continue;
+            const want = createHash("md5").update(await readFile(asset)).digest("hex").slice(0, 8);
+            if (m[2] !== want) stale.push(`${relative(DIST, f)} asks for ${m[1]}?v=${m[2]}, the file hashes to ${want}`);
+          }
+        }
+        check("every ?v= is the hash of the file it points at", stale.length === 0,
+          stale.slice(0, 3).join(" | ") + (stale.length > 3 ? ` (+${stale.length - 3} more)` : ""));
       }
       // The APK version is written on the page three times and again in the file name, and nothing tied
       // them together: a bumped APK with an unbumped page passed every check while telling the visitor
