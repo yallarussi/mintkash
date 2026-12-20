@@ -60,6 +60,15 @@ the endpoint, the user or the transaction.
 `GET /status` on the worker (header `X-Ops-Token: <ALERT_TOKEN>`) returns the whole current picture
 as JSON, including the last 7 reconciliations.
 
+### Banned stops earning. Flagged does not.
+
+`users.status = 'banned'` (set only by a TheoremReach ban event) blocks survey credits and withdrawal
+requests. `users.status = 'flagged'` is set by our own reversal logic when a clawback could not be
+taken in full, on a user who may be entirely innocent, so a flagged account **keeps earning** and stays
+visible in the alerts digest for a human to look at. Do not "fix" this by blocking flagged accounts:
+cutting off someone's income because a survey panel reversed a completion would be worse than the abuse
+it is meant to prevent.
+
 ## Deploying
 
 ```bash
