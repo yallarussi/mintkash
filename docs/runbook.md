@@ -218,6 +218,21 @@ unverified accounts from one ASN is the shape of automation; a few from differen
 This is the only path where a user's money leaves the platform, and the only one where a mistake costs
 cash rather than points. Read the whole section before changing anything in it.
 
+### Opening and closing payouts
+
+Payouts are **open by default**, the same shape as signup. The code checks `PAYOUTS_CLOSED` and nothing
+else: unset or anything other than `"1"` means open, `PAYOUTS_CLOSED="1"` closes them and every request
+is refused with "Withdrawals are not open yet." Closing and opening both need a redeploy, because a Pages
+deployment runs with the values that were in place when it was deployed.
+
+`PAYOUTS_OPEN` is **retired** and ignored. It was the old flag, and the `0` still sitting in the
+production project does nothing. Do not bring it back: signup is open to everyone, so a payout door that
+closes because a variable is missing or stale only catches people after they have done the work.
+
+While payouts are open, a request that nobody pays for 24 hours raises a `payout_stuck:<id>` alert, which
+emails. That alert keys on the withdrawal's status and age, not on this flag, so it works whichever way
+the door is set.
+
 ### The money model
 
 Every amount in the database is in **piasters** (100 piasters = 1 EGP). Users see points. The rate is one
@@ -246,7 +261,7 @@ amount, for available, and for the monthly cap window. Do not write that list an
 `full_name`. It answers a 303 to `/withdraw?ok=1` on success, or `/withdraw?err=<message>` with the
 reason. The checks run in this order, and the order matters when you are reading a refusal:
 
-1. payouts open (`PAYOUTS_OPEN=1`), account not banned
+1. payouts not closed (`PAYOUTS_CLOSED` unset or anything other than `"1"`), account not banned
 2. the minimum for this user (50 EGP first, 100 EGP after)
 3. the amount against the available balance
 4. the monthly ceiling
@@ -370,8 +385,7 @@ fixed; the gate applies again.
 
 - https://mintkash-staging.pages.dev, its own database, its own `SESSION_SECRET`, `ADMIN_TOKEN` and
   `TR_SECRET_KEY`. A staging postback cannot be replayed against production because the secrets differ.
-- Deliberately different from production, and only for testing: `PAYOUTS_OPEN=1`,
-  `SURVEY_WALL_OPEN=1`, `DEV_SHOW_CODE=1` (the login code is printed on the page), `TURNSTILE_SECRET`
+- Deliberately different from production, and only for testing: `SURVEY_WALL_OPEN=1`, `DEV_SHOW_CODE=1` (the login code is printed on the page), `TURNSTILE_SECRET`
   empty with `TURNSTILE_ENFORCE=0` (no human check), `RESEND_API_KEY` empty (no email is sent),
   `SIGNUP_IP_CAP=500` (the suite creates accounts from one address), `TR_API_KEY=staging-not-used`
   (nothing can reach TheoremReach from staging).
