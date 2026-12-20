@@ -69,6 +69,31 @@ visible in the alerts digest for a human to look at. Do not "fix" this by blocki
 cutting off someone's income because a survey panel reversed a completion would be worse than the abuse
 it is meant to prevent.
 
+## Signing in, and getting back in
+
+One rule holds the whole thing up: **the login code always goes to the email on the account, never to
+an email the caller typed.** Possession of that address is the proof of identity; nothing in the request
+can redirect where the proof is sent.
+
+What `/signup` does with the email and phone it is given:
+
+| What they typed | What happens |
+| --- | --- |
+| email on account A, phone on account A | code to A's email, verify form |
+| email on account A, phone on another account B | **409**. A real conflict: one phone behind many accounts is the shape of fraud |
+| email on account A, phone on no account (a mistyped digit) | code to A's email, verify form. No lockout |
+| email on no account, phone on account A | code to A's email, and a page naming it **masked** (`a***@example.com`) with no form. They recognise it, retype it, and the same code works |
+| neither on an account | a new account |
+
+Rate limits on code sends: one per account per 60 seconds, then 6 per account per hour and 12 per
+network per hour (`CODE_PER_ACCOUNT_HOUR`, `CODE_PER_IP_HOUR`; staging raises both). The flow can be
+used to learn whether an address or number is registered — that is accepted — but not ten thousand
+times an hour.
+
+**All of this is dormant while `SIGNUP_OPEN=0`.** In production signup is closed and the allowlist is
+Basel's address, so none of these paths can be reached by a stranger today. They become real the day
+signup opens, and that day should not be the day we discover how they behave.
+
 ## Deploying
 
 ```bash

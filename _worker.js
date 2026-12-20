@@ -639,14 +639,22 @@ function signupPage(msg = "", siteKey = "", closed = false, lang = "ar") {
   `, "", lang);
 }
 
-function verifyPage(email, devCode = "", lang = "ar") {
+// Someone who knows a number but not its account should not learn the address from us.
+function maskEmail(email) {
+  const s = String(email || "");
+  const at = s.indexOf("@");
+  if (at < 1) return "***";
+  return s.slice(0, 1) + "***" + s.slice(at);
+}
+
+function verifyPage(email, devCode = "", lang = "ar", postEmail = email) {
   return shell(L(lang, "تأكيد الكود · MintKash", "Confirm code · MintKash"), `
   <div class="card">
     <h2 style="font-size:20px;margin-bottom:6px">${L(lang, "اكتب الكود", "Enter the code")}</h2>
     <p class="muted">${L(lang, "بعتناه على", "Sent to")} <span dir="ltr">${email}</span>. ${L(lang, "صالح 15 دقيقة.", "Valid for 15 minutes.")}</p>
     ${devCode ? `<div class="hint">${L(lang, "وضع التطوير: الكود", "Dev mode, code:")} ${devCode}</div>` : ""}
     <form method="post" action="/api/verify">
-      <input type="hidden" name="email" value="${email}">
+      <input type="hidden" name="email" value="${postEmail}">
       <input type="hidden" name="lang" value="${lang}">
       <label>${L(lang, "الكود", "Code")}</label>
       <input name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required autofocus>
@@ -1139,13 +1147,25 @@ async function handleSignup(env, request, lang = "ar") {
   const deviceId = cookieGet(request, "mk_d") || crypto.randomUUID();
   const devCookie = { "Set-Cookie": cookieSet("mk_d", deviceId, 31536000) };
 
-  const existing = await env.DB.prepare("SELECT * FROM users WHERE email=? OR phone=?").bind(email, phone).first();
+  // Two lookups, because they answer different questions. The email says who this is; the phone only
+  // says which numbers are already spoken for. An account is reachable with either one, and the login
+  // code always goes to the address on the account, never to an address the caller typed. That rule is
+  // the whole of the security here.
+  const byEmail = await env.DB.prepare("SELECT * FROM users WHERE email=?").bind(email).first();
+  const byPhone = await env.DB.prepare("SELECT * FROM users WHERE phone=?").bind(phone).first();
+  const account = byEmail || byPhone || null;
   let userId;
-  if (existing) {
-    if (existing.email !== email || existing.phone !== phone) {
-      return err("الإيميل أو الرقم مستخدم في حساب تاني.", "That email or number is already used on another account.", 409);
+  let destEmail = email;      // where the code goes
+  let masked = false;         // true when that is not the address they typed, so we do not print it
+  if (account) {
+    if (byEmail && byPhone && byEmail.id !== byPhone.id) {
+      // A real conflict: this number belongs to a different account than this address.
+      return err("الرقم ده مسجّل على حساب تاني. سجّل دخول بنفس الإيميل والرقم اللي سجلت بيهم، أو استخدم رقمك.",
+        "That number is on a different account. Sign in with the email and number you signed up with, or use your own number.", 409);
     }
-    userId = existing.id;
+    userId = account.id;
+    destEmail = account.email;
+    masked = String(account.email).toLowerCase() !== email;
   } else {
     // حدود قبل إنشاء حساب جديد: ٢ لكل جهاز، و٥ لكل IP في ٢٤ ساعة
     const devCount = await env.DB.prepare("SELECT COUNT(*) AS c FROM users WHERE device_hash=?").bind(deviceId).first();
@@ -1185,12 +1205,34 @@ async function handleSignup(env, request, lang = "ar") {
     });
   }
 
-  // rate limit: one code per email per 60 seconds
+  // Rate limits. One code per account per 60 seconds, then hourly ceilings per account and per
+  // network, so this flow cannot be used to probe addresses or numbers at scale. The ceilings are
+  // env-overridable so staging can be opened up without touching production's values.
+  const shown = maskEmail(destEmail);
+  const maskedPage = () => html(signupPage(L(lang,
+    `لو الرقم ده على حساب، بعتنا الكود على ${shown}. سجّل دخول بالإيميل ده.`,
+    `If that number is on an account, we sent the code to ${shown}. Sign in with that address.`),
+    env.TURNSTILE_SITE_KEY, false, lang), 200, devCookie);
+  const perAccountCap = Number(env.CODE_PER_ACCOUNT_HOUR || 6);
+  const perIpCap = Number(env.CODE_PER_IP_HOUR || 12);
   const last = await env.DB.prepare(
     "SELECT created_at FROM email_codes WHERE user_id=? ORDER BY id DESC LIMIT 1"
   ).bind(userId).first();
+  const hourAgo = new Date(Date.now() - 3600_000).toISOString();
   if (last && Date.now() - new Date(last.created_at).getTime() < 60_000) {
-    return html(verifyPage(email, "", lang), 200, devCookie);
+    return masked ? maskedPage() : html(verifyPage(destEmail, "", lang), 200, devCookie);
+  }
+  const perAccount = await env.DB.prepare(
+    "SELECT COUNT(*) AS c FROM email_codes WHERE user_id=? AND created_at>=?"
+  ).bind(userId, hourAgo).first();
+  if ((perAccount && perAccount.c ? perAccount.c : 0) >= perAccountCap) {
+    return err("بعتنا كودات كتير على الحساب ده. جرّب بعد شوية.", "Too many codes for this account in the last hour. Try again a little later.", 429);
+  }
+  const perIp = await env.DB.prepare(
+    "SELECT COUNT(*) AS c FROM email_codes c JOIN users u ON u.id=c.user_id WHERE u.signup_ip=? AND c.created_at>=?"
+  ).bind(ip, hourAgo).first();
+  if ((perIp && perIp.c ? perIp.c : 0) >= perIpCap) {
+    return err("طلبات كتير من الشبكة دي. جرّب بعد شوية.", "Too many requests from this network. Try again a little later.", 429);
   }
 
   const code = String(Math.floor(100000 + Math.random() * 900000));
@@ -1198,13 +1240,18 @@ async function handleSignup(env, request, lang = "ar") {
     "INSERT INTO email_codes(user_id,code_hash,expires_at,used,created_at) VALUES(?,?,?,0,?)"
   ).bind(userId, await sha256Hex(code), new Date(Date.now() + CODE_TTL_MIN * 60_000).toISOString(), nowIso()).run();
 
-  const sent = await sendCodeEmail(env, email, code);
-  await logEvent(env, userId, "code_sent", sent);
+  const sent = await sendCodeEmail(env, destEmail, code);
+  await logEvent(env, userId, "code_sent", { ...sent, to_account: masked, supplied_email_matched: !masked });
+
+  // When the code went to an address the caller did not type, answer without a form: the address on
+  // the account is not ours to publish to whoever knows the number, and a hidden field would leak it
+  // anyway. They recognise the masked address, retype it, and the same code still works.
+  if (masked) return maskedPage();
 
   // DEV_SHOW_CODE=1 prints the code on screen instead of emailing it. Production keeps it at 0.
-  if (!sent.sent && env.DEV_SHOW_CODE === "1") return html(verifyPage(email, code, lang), 200, devCookie);
+  if (!sent.sent && env.DEV_SHOW_CODE === "1") return html(verifyPage(destEmail, code, lang), 200, devCookie);
   if (!sent.sent) return html(signupPage(L(lang, "مش قادرين نبعت الإيميل دلوقتي. جرّب بعد شوية.", "We cannot send email right now. Try again shortly."), env.TURNSTILE_SITE_KEY, false, lang), 503);
-  return html(verifyPage(email, "", lang), 200, devCookie);
+  return html(verifyPage(destEmail, "", lang), 200, devCookie);
 }
 
 async function handleVerify(env, request, lang = "ar") {

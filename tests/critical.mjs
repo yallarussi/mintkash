@@ -141,7 +141,7 @@ async function newUser(label, refCode) {
   if (v.status !== 303) throw new Error(`verify returned ${v.status}, expected 303`);
   const me = await req("GET", "/api/v1/me", { jar: up.jar });
   if (me.status !== 200) throw new Error(`/api/v1/me returned ${me.status} after verify`);
-  return { id: me.json.user.id, email, phone, jar: up.jar, refCode: me.json.refCode };
+  return { id: me.json.user.id, email, phone, jar: up.jar, refCode: me.json.refCode, code: hint[1] };
 }
 
 async function balance(u) {
@@ -183,6 +183,34 @@ async function main() {
 
   const noSession = await req("GET", "/api/v1/me");
   check("no cookie is rejected with 401", noSession.status === 401, `status ${noSession.status}`);
+
+  section("getting back in after a mistyped phone");
+  // A real person who exists, typing their email and the wrong phone, must not hit a dead end.
+  const c = await newUser("c");
+  const phoneOnly = await req("POST", "/api/signup", {
+    form: true, body: { email: `other-${uniq()}@mintkash.test`, phone: c.phone, "cf-turnstile-response": "" },
+  });
+  check("a known phone with a different email is not refused",
+    phoneOnly.status === 200, `status ${phoneOnly.status}`);
+  check("and it does not reveal the account's address",
+    !phoneOnly.text.includes(c.email) && /\*\*\*@/.test(phoneOnly.text), "the page named the account's email");
+  check("and it says where the code went, masked, with no form",
+    /\*\*\*@/.test(phoneOnly.text) && !phoneOnly.text.includes('name="code"'),
+    "the page either offered a form or did not name the masked address");
+
+  const wrongDigit = c.phone.slice(0, -1) + (c.phone.slice(-1) === "9" ? "8" : "9");
+  const emailKnown = await req("POST", "/api/signup", {
+    form: true, body: { email: c.email, phone: wrongDigit, "cf-turnstile-response": "" },
+  });
+  check("a known email with a wrong phone is not refused either",
+    emailKnown.status === 200 && emailKnown.text.includes('name="code"'), `status ${emailKnown.status}`);
+
+  const d = await newUser("d");   // a second real account, so its phone belongs to someone else
+  const conflict = await req("POST", "/api/signup", {
+    form: true, body: { email: c.email, phone: d.phone, "cf-turnstile-response": "" },
+  });
+  check("an email and a phone that belong to two different accounts is still refused",
+    conflict.status === 409, `status ${conflict.status}`);
 
   section("the games are reachable and listed");
   const play = await req("GET", "/play", { jar: a.jar });
