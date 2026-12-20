@@ -189,19 +189,41 @@ fixed; the gate applies again.
 
 ### Staging test accounts
 
-Two, created and re-armed by `node scripts/seed-staging.mjs` (needs `CF_API_TOKEN`, `CF_ACCOUNT_ID`,
-`STAGING_D1_ID`). Run it before walking a payout: it clears the payout account's earlier requests and
-puts its balance back.
+**These two accounts are permanent test infrastructure, not leftovers.** They are the only accounts
+that can walk the paths nobody else can walk safely: a payout request where the user's own money leaves,
+and a refusal when the balance is too small. Anything that touches money on staging is checked with
+them, so they are expected to exist and to be found in the database in six months' time. Do not delete
+them, and do not rename them: every payout walkthrough assumes these addresses. The gate itself creates
+its own throwaway accounts and does not depend on these two.
+
+They are created and re-armed by `node scripts/seed-staging.mjs` (needs `CF_API_TOKEN`, `CF_ACCOUNT_ID`,
+`STAGING_D1_ID`). The script is idempotent and safe to run any time. It clears the payout account's
+earlier withdrawal requests, sets both balances back to their fixtures, and re-arms both codes. Run it
+before any payout walkthrough, and again afterwards if a request was left behind.
 
 | Email | Phone | Code | Balance | What it is for |
 | --- | --- | --- | --- | --- |
 | `seed-test@mintkash.test` | `01000000009` | `111111` | 9.00 EGP | under the 50 EGP minimum: exercises the refusal |
 | `seed-payout@mintkash.test` | `01000000008` | `222222` | 200.00 EGP | can request a payout, and a second attempt after a 50 EGP payout still clears the 100 EGP minimum, so the 24-hour rule is what refuses it |
 
-**The phone number is required and must match the table.** `/signup` takes email and phone together;
-an existing email with a different phone answers 409 and never shows the code field, which looks like
-"the code field never appears". Sign in at https://mintkash-staging.pages.dev/signup with both fields,
-then enter the code. Both accounts are `status='qa'` (hidden from the public proofs page) and carry
+**Why the payout account holds 200 EGP and not 100.** A 50 EGP first payout leaves 150, so a second
+request of 100 EGP clears the 100 EGP minimum that applies after a first payout, clears the available
+balance, and can only fail on the rule the test is actually about: one payout per 24 hours. At 100 EGP
+the second attempt was refused by the minimum instead, which looks identical in a test result and proves
+the wrong rule. If you change this number, keep it above 150 EGP or the daily-rule check stops testing
+the daily rule.
+
+**The seeded code is shadowed by the signup form.** The code in the table works when it is posted
+straight to `/api/verify`, or typed into `/verify`. If someone submits the `/signup` form first, the app
+issues a new code and, because staging runs with `DEV_SHOW_CODE=1` and no email key, prints it on the
+page. That new code is the newest unused one, so the seeded code stops working until the seed is run
+again. This is the single most common way to lose ten minutes here.
+
+**To use the seeded code, go to `/verify`, not `/signup`.** On staging:
+https://mintkash-staging.pages.dev/verify, type the address from the table and the code, and you are in.
+If you would rather use the signup form, it works too, but it takes email and phone together, an existing
+email with a different phone answers 409 and never shows the code field, and the code it issues replaces
+the seeded one on screen. Both accounts are `status='qa'` (hidden from the public proofs page) and carry
 "seed-test" in the address so they can never be mistaken for real users.
 
 ## Secrets and renewal
