@@ -174,6 +174,16 @@ async function main() {
   const noSession = await req("GET", "/api/v1/me");
   check("no cookie is rejected with 401", noSession.status === 401, `status ${noSession.status}`);
 
+  section("the games are reachable and listed");
+  const play = await req("GET", "/play", { jar: a.jar });
+  const gameLinks = [...new Set((play.text.match(/\/game\/[a-z-]+\.html/g) || []))];
+  check("/play answers 200 with a session", play.status === 200, `status ${play.status}`);
+  check("/play lists at least five games", gameLinks.length >= 5, `found ${gameLinks.length}: ${gameLinks.join(", ")}`);
+  for (const href of gameLinks.slice(0, 6)) {
+    const g = await req("GET", href, { jar: a.jar });
+    check(`game file ${href} answers 200`, g.status === 200, `status ${g.status}`);
+  }
+
   section("daily claim");
   const beforeDaily = await balance(a);
   const d1 = await req("POST", "/api/v1/daily/claim", { jar: a.jar });
@@ -181,6 +191,13 @@ async function main() {
   check("daily claim pays points", d1.json && d1.json.amount > 0, `amount ${d1.json && d1.json.amount}`);
   const d2 = await req("POST", "/api/v1/daily/claim", { jar: a.jar });
   check("a second claim the same day pays nothing", d2.json && d2.json.already === true, JSON.stringify(d2.json));
+  const dayInfo = await req("GET", "/api/v1/daily", { jar: a.jar });
+  const cairo = new Date(Date.now() + 2 * 3600_000).toISOString().slice(0, 10);
+  // Cairo is UTC+2 all year. The claim day must follow Cairo, or a user can claim twice in one
+  // Cairo day by claiming either side of 02:00. Outside 00:00-02:00 Cairo the two dates agree, so
+  // this assertion only bites in the window that matters; the code uses one shared Cairo day.
+  check("the claim day is the Cairo day", dayInfo.json && dayInfo.json.day === cairo, `reported ${dayInfo.json && dayInfo.json.day}, Cairo is ${cairo}`);
+
   const afterDaily = await balance(a);
   const dailyPiasters = (d1.json && d1.json.amount) * 3;
   check("balance moved by exactly the daily reward",
@@ -312,6 +329,15 @@ async function main() {
   const banUrl = signed(trUrl("/api/theoremreach/events", { enc_salt: "ban-" + uniq() }));
   const ban = await req("POST", banUrl.replace(BASE, ""), { body: { data: { event_type: "ban", user_id: b.id, ban_reason: "test" } } });
   check("ban is accepted", ban.status === 200 && ban.json && ban.json.handled === "ban", JSON.stringify(ban.json));
+  const bannedCredit = await creditViaPostback(b.id, 500);
+  check("a banned account is not credited", bannedCredit.json && bannedCredit.json.status !== "credited", JSON.stringify(bannedCredit.json));
+  const bBal = await balance(b);
+  check("and its balance did not move", bBal.available === bAfter.available, `${bAfter.available} -> ${bBal.available}`);
+  const bannedWithdraw = await req("POST", "/api/withdraw", {
+    form: true, jar: b.jar,
+    body: { amount: "50", method: "instapay", wallet: `t-${uniq()}@instapay`, full_name: "Banned User" },
+  });
+  check("a banned account cannot request a payout", bannedWithdraw.status === 303 && String(bannedWithdraw.location).includes("err="), String(bannedWithdraw.location));
 
   console.log(`\n${checks - failures}/${checks} checks passed`);
   if (failures) {

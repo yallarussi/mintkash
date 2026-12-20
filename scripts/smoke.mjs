@@ -35,6 +35,8 @@ async function code(url, expect) {
   }
 }
 
+const GAMES = ["reaction", "snareway", "shift-change", "motaharrak", "full-tray"];
+
 const targets = [
   [SITE + "/", [200]],
   [SITE + "/terms", [200]],
@@ -42,8 +44,17 @@ const targets = [
   [SITE + "/app/", [200]],
   [APP + "/signup", [200]],
   [APP + "/", [200]],
+  // the games are static files; a deploy that drops them must fail here, not ship
+  ...GAMES.map((g) => [APP + "/game/" + g + ".html", [200]]),
 ];
 for (const [url, expect] of targets) await code(url, expect);
+
+for (const g of GAMES) {
+  const res = await fetch(APP + "/game/" + g + ".html", { headers: { "user-agent": "MintKashSmoke/1.0" } });
+  const body = await res.text();
+  check(`game ${g} serves a real page`, res.status === 200 && /<canvas|<script/i.test(body) && body.length > 800,
+    `status ${res.status}, ${body.length} bytes`);
+}
 
 try {
   const res = await fetch(APP + "/api/health", { headers: { "user-agent": "MintKashSmoke/1.0" } });

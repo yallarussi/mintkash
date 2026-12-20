@@ -456,6 +456,17 @@ export default {
     const token = request.headers.get("X-Ops-Token") || url.searchParams.get("token") || "";
     if (!env.ALERT_TOKEN || token !== env.ALERT_TOKEN) return json({ error: "unauthorized" }, 401);
     try {
+      // A compact block a person can read in a morning summary: one line per condition firing now,
+      // critical first. Empty body when nothing is firing, so a caller can drop the section.
+      if (url.pathname === "/alerts") {
+        const snap = await collect(env);
+        const order = { critical: 0, warning: 1 };
+        const list = snap.alerts.slice().sort((a, b) => (order[a.severity] ?? 2) - (order[b.severity] ?? 2));
+        const headers = { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" };
+        if (!list.length) return new Response("", { status: 200, headers });
+        const lines = list.map((a) => `[${a.severity.toUpperCase()}] ${a.title}${a.lines.length ? " — " + a.lines[0] : ""}`);
+        return new Response(`MintKash alerts as of ${snap.at}\n` + lines.join("\n") + "\n", { status: 200, headers });
+      }
       if (url.pathname === "/status") {
         const snap = await collect(env);
         const recon7 = await env.DB.prepare("SELECT day, tr_conversions, our_credits, delta, revenue_usd, our_cost_egp, ok, created_at FROM ops_recon ORDER BY day DESC LIMIT 7").all();

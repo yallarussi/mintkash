@@ -180,7 +180,7 @@ async function ensureSchema(db) {
     // reliability layer (docs/runbook.md): every TheoremReach event received, completions we could not
     // attribute to a wall session, and every reversal clawback applied.
     "CREATE TABLE IF NOT EXISTS tr_events(enc_salt TEXT PRIMARY KEY, kind TEXT, user_id INTEGER, payload TEXT, created_at TEXT NOT NULL)",
-    "CREATE TABLE IF NOT EXISTS tr_orphans(id INTEGER PRIMARY KEY AUTOINCREMENT, transaction_id TEXT, reward INTEGER, partner_id TEXT, payload TEXT, created_at TEXT NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS tr_orphans(id INTEGER PRIMARY KEY AUTOINCREMENT, transaction_id TEXT, reward INTEGER, partner_id TEXT, payload TEXT, reason TEXT, created_at TEXT NOT NULL)",
     "CREATE INDEX IF NOT EXISTS tr_orphans_tx ON tr_orphans(transaction_id)",
     "CREATE TABLE IF NOT EXISTS reversals(id INTEGER PRIMARY KEY AUTOINCREMENT, provider_tx TEXT UNIQUE, user_id INTEGER, amount INTEGER, clawed INTEGER, shortfall INTEGER, created_at TEXT NOT NULL)",
   ];
@@ -196,6 +196,7 @@ async function ensureSchema(db) {
     "ALTER TABLE withdrawals ADD COLUMN proofs_opt_in INTEGER NOT NULL DEFAULT 1",
     "ALTER TABLE withdrawals ADD COLUMN fail_reason TEXT",
     "ALTER TABLE withdrawals ADD COLUMN day TEXT",
+    "ALTER TABLE tr_orphans ADD COLUMN reason TEXT",
   ]) {
     try { await db.prepare(sql).run(); } catch (_) { /* already exists */ }
   }
@@ -1281,6 +1282,7 @@ async function handleWithdraw(env, request, userId, lang = "ar") {
   const back = (msg) => new Response(null, { status: 303, headers: { Location: "/withdraw?err=" + encodeURIComponent(msg) } });
 
   if (env.PAYOUTS_OPEN !== "1") return back(L(lang, "السحوبات لسه مقفولة.", "Withdrawals are not open yet."));
+  if (String(u.status || "active") === "banned") return back(L(lang, "الحساب ده موقوف. كلّم الدعم.", "This account is suspended. Contact support."));
 
   const form = await request.formData();
   const rawAmount = String(form.get("amount") || "0").replace(/[^0-9.]/g, "");
@@ -1656,7 +1658,7 @@ function balancePage(b, lang = "ar") {
 }
 
 async function dailyData(env, userId) {
-  const today = dayKey();
+  const today = cairoDay(0);
   const row = await env.DB.prepare("SELECT * FROM daily_claims WHERE user_id=? AND claim_day=?").bind(userId, today).first();
   const streakRows = await env.DB.prepare("SELECT claim_day FROM daily_claims WHERE user_id=? ORDER BY claim_day DESC LIMIT 60").bind(userId).all();
   const days = new Set((streakRows.results || []).map((r) => r.claim_day));
@@ -1664,7 +1666,7 @@ async function dailyData(env, userId) {
   const startOffset = row ? 0 : 1;
   let streak = 0;
   for (let i = startOffset; i < 60; i++) {
-    const d = new Date(Date.now() - i * 86400000).toISOString().slice(0, 10);
+    const d = cairoDay(-i);
     if (days.has(d)) streak++; else break;
   }
   const surveys = await env.DB.prepare("SELECT COUNT(*) AS c FROM surveys WHERE user_id=? AND created_at >= ?").bind(userId, new Date(Date.now() - 86400000).toISOString()).first();
@@ -1965,6 +1967,12 @@ async function hmacHex(alg, secret, msg) {
 
 async function creditSurvey(env, userId, provider, transactionId, points) {
   const piasters = ptsToPiasters(points);
+  // A banned account does not earn. Silently crediting it would look like the ban was handled.
+  const who = await env.DB.prepare("SELECT status FROM users WHERE id=?").bind(userId).first();
+  if (who && String(who.status || "active") === "banned") {
+    await logEvent(env, userId, "credit_blocked", { provider, transaction_id: transactionId, points, reason: "banned" });
+    return { credited: false, duplicate: false, blocked: true };
+  }
   const dupe = await env.DB.prepare("SELECT id FROM surveys WHERE provider_tx=?").bind(transactionId).first();
   if (dupe) return { credited: false, duplicate: true };
   await env.DB.batch([
@@ -2078,7 +2086,7 @@ async function handleTrEvents(env, request, url) {
   if (kind === "ban") {
     const uid = Number(data.user_id) || 0;
     if (uid) {
-      await env.DB.prepare("UPDATE users SET status='flagged' WHERE id=?").bind(uid).run();
+      await env.DB.prepare("UPDATE users SET status='banned' WHERE id=?").bind(uid).run();
       await logEvent(env, uid, "tr_ban", { enc_salt: salt, reason: data.ban_reason || null });
     }
     return json({ ok: true, handled: "ban", user: uid || null });
@@ -2092,8 +2100,8 @@ async function handleTrEvents(env, request, url) {
 async function clawbackTransaction(env, transactionId, data) {
   const s = await env.DB.prepare("SELECT * FROM surveys WHERE provider_tx=?").bind(transactionId).first();
   if (!s) {
-    await env.DB.prepare("INSERT INTO tr_orphans(transaction_id,reward,partner_id,payload,created_at) VALUES(?,?,?,?,?)")
-      .bind("reversal:" + transactionId, 0, null, JSON.stringify(data).slice(0, 500), nowIso()).run();
+    await env.DB.prepare("INSERT INTO tr_orphans(transaction_id,reward,partner_id,payload,reason,created_at) VALUES(?,?,?,?,?,?)")
+      .bind("reversal:" + transactionId, 0, null, JSON.stringify(data).slice(0, 500), "reversal_unknown_transaction", nowIso()).run();
     await logEvent(env, null, "reversal_unknown_tx", { transaction_id: transactionId });
     return { transaction_id: transactionId, status: "unknown_transaction" };
   }
@@ -2146,7 +2154,14 @@ async function handleTrPostback(env, request, url) {
   if (!env.TR_SECRET_KEY) return json({ ok: false, error: "not_configured" }, 503);
   if (!check.ok) return json({ ok: false, error: "bad_hash", variant: check.variant }, 403);
   if (isDebug) return json({ ok: true, ignored: "debug" });
-  if (!transactionId) return json({ ok: false, error: "missing_transaction_id" }, 400);
+  if (!transactionId) {
+    // No id means we cannot credit or dedupe it, but it must not vanish: record it so
+    // reconciliation counts it.
+    await env.DB.prepare("INSERT INTO tr_orphans(transaction_id,reward,partner_id,payload,reason,created_at) VALUES(NULL,?,?,?,?,?)")
+      .bind(reward, partnerId || null, url.toString().slice(0, 500), "missing_transaction_id", nowIso()).run();
+    await logEvent(env, null, "tr_postback_rejected", { reason: "missing_transaction_id", reward });
+    return json({ ok: false, error: "missing_transaction_id" }, 400);
+  }
   if (partnerId && String(partnerId) !== String(env.TR_PARTNER_ID || "26329")) return json({ ok: false, error: "bad_partner" }, 403);
   if (!Number.isFinite(reward) || reward <= 0) return json({ ok: true, ignored: "no_reward" });
 
@@ -2216,11 +2231,11 @@ async function apiHandler(env, request, url, path) {
   if (path === "/api/v1/daily") {
     const d = await dailyData(env, userId);
     const t = await tasksData(env, userId);
-    return json({ streak: d.streak, claimedToday: d.claimedToday, todayAmount: d.todayAmount, nextAmount: d.nextAmount, ladder: STREAK_LADDER, tasks: t });
+    return json({ streak: d.streak, claimedToday: d.claimedToday, todayAmount: d.todayAmount, nextAmount: d.nextAmount, ladder: STREAK_LADDER, tasks: t, day: cairoDay(0) });
   }
 
   if (path === "/api/v1/daily/claim" && request.method === "POST") {
-    const today = dayKey();
+    const today = cairoDay(0);
     const exists = await env.DB.prepare("SELECT id FROM daily_claims WHERE user_id=? AND claim_day=?").bind(userId, today).first();
     if (exists) return json({ ok: true, already: true, amount: exists.amount || 0 });
     const before = await dailyData(env, userId);
@@ -2558,7 +2573,7 @@ async function handle(request, env, ctx) {
     const userId = await readSession(env, request);
     if (!userId) return json({ error: "unauthorized" }, 401);
     await ensureSchema(env.DB);
-    const today = dayKey();
+    const today = cairoDay(0);
     const exists = await env.DB.prepare("SELECT id FROM daily_claims WHERE user_id=? AND claim_day=?").bind(userId, today).first();
     if (!exists) {
       const before = await dailyData(env, userId);
