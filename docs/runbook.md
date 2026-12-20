@@ -88,8 +88,10 @@ evidence, not a label the script writes. `./deploy.sh status` shows both sides.
 ./deploy.sh rollback <id>     # a specific one
 ```
 
-Under a minute, measured on staging: the API call returns in ~1 second, and the edge serves the old
-worker within a few seconds. Cloudflare keeps every previous deployment, so this works weeks later.
+Measured on staging on 2026-12-20: **1 second** from the call to traffic being served by the previous
+deployment, confirmed by the deployment URL that `/api/health` reports. Cloudflare keeps every previous
+deployment, so this works weeks later. After a rollback the project's `canonical_deployment` is the one
+serving; `latest_deployment` is still the newer, unserved build. `./deploy.sh status` reads canonical.
 
 **What happens to the data.** D1 is not part of a deployment and is **not rolled back**. Writes made
 between the bad deploy and the rollback stay. Two consequences:
@@ -135,8 +137,16 @@ its own secrets) but you cannot deploy or read D1. Put a reminder in the calenda
 - **A user who was silently not credited and whose completion never reached us at all.** If their
   postback never arrives, neither side has a row here. Only the TR report count catches that, one day
   later, as a negative difference.
-- **Reversals before the webhook is switched on.** The endpoint exists and is tested, but TheoremReach
-  only sends events once `Event Webhook URL` is set in App Details. Until then a reversal is invisible.
+- **Reversals that never arrive.** The endpoint is live and the webhook is switched on (App Details,
+  Event Webhook URL = `https://app.mintkash.com/api/theoremreach/events`, set 2026-12-20). It is proven
+  with correctly signed requests from outside and it rejects unsigned ones, but TheoremReach's own
+  TEST button delivered nothing within a minute, so the first real reversal is the first end-to-end
+  confirmation. Watch `tr_events` for the first row that is not ours.
+- **A request blocked at Cloudflare's edge before the worker.** Bot protection answers some requests
+  with error 1010 (it does for POSTs that arrive with no User-Agent at all). TheoremReach sends a
+  User-Agent and reaches us, verified on 2026-12-20, but a WAF change could start rejecting postbacks
+  without the app ever seeing them. Nothing here would show that as a rejection; it would appear one
+  day later as a negative reconciliation difference.
 - **Abuse.** Duplicate accounts, one person farming the wall, a stolen session. The app has per-device
   and per-IP caps and a wallet-per-account rule, but nothing here watches for a pattern across days.
 - **Client-side breakage.** If a page's JavaScript fails, the server still answers 200. The checks see
