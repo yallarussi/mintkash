@@ -6,7 +6,8 @@
  * non-zero if anything fails, so `deploy.sh` can stop a production deploy on it.
  *
  * Runs against staging (its own database, its own secrets). What it needs from the target:
- *   SIGNUP_OPEN=1, TURNSTILE_SECRET empty with TURNSTILE_ENFORCE=0, RESEND_API_KEY empty,
+ *   signup open (the default; set SIGNUP_CLOSED=1 to close it), TURNSTILE_SECRET empty with
+ *   TURNSTILE_ENFORCE=0, RESEND_API_KEY empty,
  *   DEV_SHOW_CODE=1, PAYOUTS_OPEN=1, SURVEY_WALL_OPEN=1, SIGNUP_IP_CAP high enough for a run.
  *
  * Environment:
@@ -192,6 +193,9 @@ async function main() {
   }
 
   section("signup and email code");
+  const landing = await req("GET", "/signup");
+  check("the signup page is open, not showing the testers-only banner",
+    landing.status === 200 && !/open to testers only|للمختبرين بس/.test(landing.text), `status ${landing.status}`);
   const a = await newUser("a");
   check("signup + code + verify produce a session", !!a.id, `user ${a.id}`);
   const me = await req("GET", "/api/v1/me", { jar: a.jar });

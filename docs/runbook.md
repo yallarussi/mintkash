@@ -144,9 +144,22 @@ network per hour (`CODE_PER_ACCOUNT_HOUR`, `CODE_PER_IP_HOUR`; staging raises bo
 used to learn whether an address or number is registered — that is accepted — but not ten thousand
 times an hour.
 
-**All of this is dormant while `SIGNUP_OPEN=0`.** In production signup is closed and the allowlist is
-Basel's address, so none of these paths can be reached by a stranger today. They become real the day
-signup opens, and that day should not be the day we discover how they behave.
+**Sign-up is open to everyone, by default, from 2026-12-20.** Closing it is an explicit act: set
+`SIGNUP_CLOSED=1` and only the allowlist (`SIGNUP_ALLOWLIST`, Basel's address by default) gets through,
+so accounts can still be made while the door is shut. The old `SIGNUP_OPEN` flag is retired and the code
+ignores it: a door that closes because someone forgot a variable is worse than one that stays open.
+A value left behind in the Pages project is inert.
+
+What stands between a bot and a lot of free points, in order, with the production values:
+
+| Guard | Production | What it does |
+| --- | --- | --- |
+| Cloudflare Turnstile | `TURNSTILE_ENFORCE=1` with a real secret | Every signup needs a human-check token; a scripted POST without one is refused |
+| Code sends per account | 6 an hour, 60 seconds between sends | One address cannot be probed at scale |
+| Code sends per network | 12 an hour | One machine cannot register accounts in bulk |
+| Accounts per device | 2, cookie-based | The same phone browser cannot farm accounts |
+| Accounts per network | 5 in 24 hours | The same connection cannot create a farm |
+| `code_refused` burst alert | 25 refusals an hour | Emails once an hour when the caps fire at a rate a person cannot reach |
 
 ## Deploying
 
@@ -197,7 +210,7 @@ fixed; the gate applies again.
 
 - https://mintkash-staging.pages.dev, its own database, its own `SESSION_SECRET`, `ADMIN_TOKEN` and
   `TR_SECRET_KEY`. A staging postback cannot be replayed against production because the secrets differ.
-- Deliberately different from production, and only for testing: `SIGNUP_OPEN=1`, `PAYOUTS_OPEN=1`,
+- Deliberately different from production, and only for testing: `PAYOUTS_OPEN=1`,
   `SURVEY_WALL_OPEN=1`, `DEV_SHOW_CODE=1` (the login code is printed on the page), `TURNSTILE_SECRET`
   empty with `TURNSTILE_ENFORCE=0` (no human check), `RESEND_API_KEY` empty (no email is sent),
   `SIGNUP_IP_CAP=500` (the suite creates accounts from one address), `TR_API_KEY=staging-not-used`

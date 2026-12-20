@@ -612,11 +612,17 @@ function notFoundPage() {
   </div>`);
 }
 
+// Sign-up is open to everyone by default. Closing it is an explicit act: SIGNUP_CLOSED=1, and then only
+// the allowlist gets through, so we can still create accounts while the door is shut. The old SIGNUP_OPEN
+// flag is gone on purpose: a door that closes because someone forgot to set a variable is worse than one
+// that stays open, and the value left behind in the project is now inert.
 function signupAllowed(env, email) {
-  if (env.SIGNUP_OPEN === "1") return true;
+  if (env.SIGNUP_CLOSED !== "1") return true;
   const list = String(env.SIGNUP_ALLOWLIST || "paselabdallah4@gmail.com").split(",").map((x) => x.trim().toLowerCase()).filter(Boolean);
   return list.includes(String(email || "").trim().toLowerCase());
 }
+
+const signupClosed = (env) => env.SIGNUP_CLOSED === "1";
 
 function signupPage(msg = "", siteKey = "", closed = false, lang = "ar") {
   return shell(L(lang, "تسجيل الدخول · MintKash", "Sign in · MintKash"), `
@@ -2706,7 +2712,7 @@ async function handle(request, env, ctx) {
     const probe = url.searchParams.get("p") || "/game/reaction.html";
     return new Response(JSON.stringify({ v: "c", path, probe, skip: !/\.[a-z0-9]+$/i.test(probe), full: url.pathname, href: request.url }), { headers: { "content-type": "application/json", "cache-control": "no-store" } });
   }
-  if (path === "/signup") return html(signupPage("", env.TURNSTILE_SITE_KEY, env.SIGNUP_OPEN !== "1", lang));
+  if (path === "/signup") return html(signupPage("", env.TURNSTILE_SITE_KEY, signupClosed(env), lang));
 
   if (path === "/robots.txt") {
     return new Response("User-agent: *\nDisallow: /\n", {
