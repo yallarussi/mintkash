@@ -21,6 +21,15 @@ const BASE = (process.env.BASE || "").replace(/\/+$/, "");
 const TR_SECRET = process.env.TR_SECRET_KEY || "";
 const PARTNER = process.env.TR_PARTNER_ID || "26329";
 const EXPECT_COMMIT = process.env.EXPECT_COMMIT || "";
+const ADMIN_TOKEN = process.env.ADMIN_TOKEN || "";
+
+// Product numbers these checks depend on. Changing one of them is a product decision, not a test fix:
+// change the number here on purpose, with the decision behind it, and expect the checks to follow.
+const PIASTERS_PER_POINT = 3;         // 1000 points = 30 EGP
+const REFERRAL_POINTS = 250;          // each side, once, after the invitee's first survey
+const MIN_FIRST_WITHDRAW = 5000;      // 50 EGP on a user's first payout
+const MIN_NEXT_WITHDRAW = 10000;      // 100 EGP after that
+const MONTHLY_CAP_PIASTERS = 400000;  // 4,000 EGP in 30 days
 
 if (!BASE) {
   console.error("BASE is required (e.g. BASE=https://mintkash-staging.pages.dev)");
@@ -149,6 +158,15 @@ async function balance(u) {
   return r.json || {};
 }
 
+/** Mark a payout paid the way a human does in /admin: the same form, the same header. */
+async function adminApprove(id, ref) {
+  return req("POST", "/admin", {
+    form: true,
+    headers: { "x-admin-token": ADMIN_TOKEN },
+    body: { action: "approve", id: String(id), paid_ref: ref },
+  });
+}
+
 async function creditViaPostback(userId, points) {
   const tx = "test-" + uniq();
   const url = signed(trUrl("/api/theoremreach/postback", {
@@ -237,7 +255,7 @@ async function main() {
   check("the claim day is the Cairo day", dayInfo.json && dayInfo.json.day === cairo, `reported ${dayInfo.json && dayInfo.json.day}, Cairo is ${cairo}`);
 
   const afterDaily = await balance(a);
-  const dailyPiasters = (d1.json && d1.json.amount) * 3;
+  const dailyPiasters = (d1.json && d1.json.amount) * PIASTERS_PER_POINT;
   check("balance moved by exactly the daily reward",
     afterDaily.available - beforeDaily.available === dailyPiasters,
     `${beforeDaily.available} -> ${afterDaily.available}, expected +${dailyPiasters}`);
@@ -253,7 +271,7 @@ async function main() {
   const p1 = await req("GET", url.replace(BASE, ""));
   check("signed postback credits", p1.status === 200 && p1.json && p1.json.status === "credited", JSON.stringify(p1.json) + sigHint(p1));
   const balAfter = (await balance(a)).available;
-  check("credit is worth 100 points at 3 piasters each", balAfter - balBefore === 300, `${balBefore} -> ${balAfter}`);
+  check("credit is worth 100 points at the published rate", balAfter - balBefore === 100 * PIASTERS_PER_POINT, `${balBefore} -> ${balAfter}`);
 
   const p2 = await req("GET", url.replace(BASE, ""));
   const balAfterReplay = (await balance(a)).available;
@@ -278,7 +296,7 @@ async function main() {
   });
   check("reversal is accepted", rev.status === 200 && rev.json && rev.json.handled === "reversal", JSON.stringify(rev.json) + sigHint(rev));
   const balAfterRev = (await balance(a)).available;
-  check("the reversed points come off the balance", balBeforeRev - balAfterRev === 300, `${balBeforeRev} -> ${balAfterRev}`);
+  check("the reversed points come off the balance", balBeforeRev - balAfterRev === 100 * PIASTERS_PER_POINT, `${balBeforeRev} -> ${balAfterRev}`);
   const revAgain = await req("POST", revUrl.replace(BASE, ""), {
     body: { data: { event_type: "reversal", user_id: a.id, reversed_transactions: [{ transaction_id: tx }] } },
   });
@@ -298,9 +316,9 @@ async function main() {
   await sleep(300);
   const bAfter = await balance(b);
   const aAfterRef = await balance(a);
-  check("the invitee is paid the referral bonus", bAfter.available - bBefore.available === 120 * 3 + 250 * 3,
+  check("the invitee is paid the referral bonus", bAfter.available - bBefore.available === 120 * PIASTERS_PER_POINT + REFERRAL_POINTS * PIASTERS_PER_POINT,
     `${bBefore.available} -> ${bAfter.available}`);
-  check("the inviter is paid too", aAfterRef.available - balAfterRev2 === 250 * 3, `${balAfterRev2} -> ${aAfterRef.available}`);
+  check("the inviter is paid too", aAfterRef.available - balAfterRev2 === REFERRAL_POINTS * PIASTERS_PER_POINT, `${balAfterRev2} -> ${aAfterRef.available}`);
 
   section("withdrawal validation");
   // one wallet address belongs to one account forever, so every run needs its own
@@ -315,7 +333,7 @@ async function main() {
     bal = await balance(a);
     guard += 1;
   }
-  check("balance is enough to test a payout and the daily rule", bal.available >= 15200, `available ${bal.available}`);
+  check("balance is enough to test a payout and the daily rule", bal.available >= MIN_FIRST_WITHDRAW + MIN_NEXT_WITHDRAW + 200, `available ${bal.available}`);
 
   const belowMin = await req("POST", "/api/withdraw", {
     form: true, jar: a.jar,
@@ -355,14 +373,14 @@ async function main() {
 
   const list = await req("GET", "/api/v1/withdrawals", { jar: a.jar });
   const rows = (list.json && list.json.requests) || [];
-  check("the request is recorded as requested", rows.length === 1 && rows[0].status === "requested" && rows[0].amount === 5000,
+  check("the request is recorded as requested", rows.length === 1 && rows[0].status === "requested" && rows[0].amount === MIN_FIRST_WITHDRAW,
     JSON.stringify(rows));
   // A requested payout is money the user has already asked for: it must stop counting as spendable the
   // moment it is requested, not when a human marks it pending.
   const balAfterReq = await balance(a);
-  check("an open request stops counting as spendable", balAfterReq.available === bal.available - 5000,
+  check("an open request stops counting as spendable", balAfterReq.available === bal.available - MIN_FIRST_WITHDRAW,
     `available ${bal.available} -> ${balAfterReq.available}`);
-  check("and it is what pending now holds", Number(balAfterReq.pending || 0) === 5000, `pending ${balAfterReq.pending}`);
+  check("and it is what pending now holds", Number(balAfterReq.pending || 0) === MIN_FIRST_WITHDRAW, `pending ${balAfterReq.pending}`);
   check("the total balance did not move", balAfterReq.total === bal.total, `total ${bal.total} -> ${balAfterReq.total}`);
 
   // The reason matters as much as the refusal. Before a requested payout counted as open, the whole
@@ -384,6 +402,86 @@ async function main() {
   const secondMsg = decodeURIComponent(String(second.location || ""));
   check("a second request the same day is refused by the daily rule",
     second.status === 303 && /24 hours|24 ساعة/.test(secondMsg), secondMsg || `status ${second.status}`);
+
+  // Paying a payout must take the money out of the balance, once. Without this the user is paid and
+  // their available balance comes straight back, so the same money can be requested again tomorrow.
+  if (!ADMIN_TOKEN) {
+    check("a paid payout debits the ledger", false,
+      "ADMIN_TOKEN is not set, so the gate cannot mark a payout paid. Export STAGING_ADMIN_TOKEN.");
+  } else {
+    const payRef = "GATE-" + uniq();
+    const ap = await adminApprove(rows[0].id, payRef);
+    check("the payout can be marked paid", ap.status === 303, `status ${ap.status}`);
+    const balPaid = await balance(a);
+    check("paying a payout takes the money out of the total",
+      balPaid.total === bal.total - MIN_FIRST_WITHDRAW, `total ${bal.total} -> ${balPaid.total}`);
+    check("available does not come back after a payout",
+      balPaid.available === bal.available - MIN_FIRST_WITHDRAW, `available ${bal.available} -> ${balPaid.available}`);
+    check("and the payout is reported as paid", Number(balPaid.paid || 0) === MIN_FIRST_WITHDRAW, `paid ${balPaid.paid}`);
+    const ap2 = await adminApprove(rows[0].id, payRef);
+    const balPaid2 = await balance(a);
+    check("a second click on the same payout does not debit twice",
+      ap2.status === 303 && balPaid2.total === balPaid.total, `total ${balPaid.total} -> ${balPaid2.total}`);
+  }
+
+  section("the monthly payout cap");
+  const capU = await newUser("cap");
+  const capPoints = Math.ceil((MONTHLY_CAP_PIASTERS + 200000) / PIASTERS_PER_POINT);
+  const capCredit = await creditViaPostback(capU.id, capPoints);
+  check("a balance above the cap can be credited", capCredit.json && capCredit.json.status === "credited",
+    JSON.stringify(capCredit.json).slice(0, 140) + sigHint(capCredit));
+  const capBal = await balance(capU);
+  check("and it is above the cap", capBal.available > MONTHLY_CAP_PIASTERS, `available ${capBal.available}`);
+  const overCap = await req("POST", "/api/withdraw", {
+    form: true, jar: capU.jar,
+    body: { amount: String(Math.floor(MONTHLY_CAP_PIASTERS / 100) + 1), method: "instapay", wallet: `t-${uniq()}@instapay`, full_name: "Cap Test User" },
+  });
+  const capMsg = decodeURIComponent(String(overCap.location || ""));
+  check("a request above the monthly cap is refused for that reason",
+    overCap.status === 303 && /cap|سقف/.test(capMsg), capMsg || `status ${overCap.status}`);
+
+  section("a reversal after the money has gone out");
+  const f = await newUser("f");
+  const fCredit = await creditViaPostback(f.id, 3400);
+  check("the account is funded", fCredit.json && fCredit.json.status === "credited", JSON.stringify(fCredit.json).slice(0, 140));
+  const fReq = await req("POST", "/api/withdraw", {
+    form: true, jar: f.jar,
+    body: { amount: String(MIN_FIRST_WITHDRAW / 100), method: "instapay", wallet: `t-${uniq()}@instapay`, full_name: "Flag Test User" },
+  });
+  const fList = await req("GET", "/api/v1/withdrawals", { jar: f.jar });
+  const fWid = fList.json && fList.json.requests && fList.json.requests[0] && fList.json.requests[0].id;
+  check("its payout request is accepted", fReq.status === 303 && String(fReq.location).includes("ok=1") && !!fWid,
+    `${fReq.status} ${fReq.location}`);
+  if (!ADMIN_TOKEN || !fWid) {
+    check("a reversal after a payout is clamped at zero", false, "ADMIN_TOKEN is not set, so the payout cannot be paid");
+  } else {
+    await adminApprove(fWid, "GATE-" + uniq());
+    const fAfterPay = await balance(f);
+    check("after the payout the balance holds only what is left",
+      fAfterPay.total === 3400 * PIASTERS_PER_POINT - MIN_FIRST_WITHDRAW, `total ${fAfterPay.total}`);
+    const revUrlF = signed(trUrl("/api/theoremreach/events", { enc_salt: "flag-" + uniq() }));
+    const revF = await req("POST", revUrlF.replace(BASE, ""), {
+      body: { data: { event_type: "reversal", user_id: f.id, reversed_transactions: [{ transaction_id: fCredit.tx }] } },
+    });
+    check("a reversal of the survey that was already paid out is accepted",
+      revF.json && revF.json.status === "reversed", JSON.stringify(revF.json) + sigHint(revF));
+    check("it claws only what is still there", revF.json && revF.json.clawed === fAfterPay.available,
+      `clawed ${revF.json && revF.json.clawed}, had ${fAfterPay.available}`);
+    check("and records the rest as a shortfall", revF.json && revF.json.shortfall === MIN_FIRST_WITHDRAW,
+      `shortfall ${revF.json && revF.json.shortfall}`);
+    const fZero = await balance(f);
+    check("the balance stops at zero and never goes below", fZero.total === 0 && fZero.available === 0,
+      `total ${fZero.total} available ${fZero.available}`);
+    const fEarn = await creditViaPostback(f.id, 100);
+    check("a flagged account still earns", fEarn.json && fEarn.json.status === "credited", JSON.stringify(fEarn.json).slice(0, 140));
+    const fAsk = await req("POST", "/api/withdraw", {
+      form: true, jar: f.jar,
+      body: { amount: String(MIN_NEXT_WITHDRAW / 100), method: "instapay", wallet: `t-${uniq()}@instapay`, full_name: "Flag Test User" },
+    });
+    const fMsg = decodeURIComponent(String(fAsk.location || ""));
+    check("and it is refused for an ordinary money reason, not for being flagged",
+      fAsk.status === 303 && /available|المتاح|24 hours|24 ساعة|minimum|الحد الأدنى/.test(fMsg) && !/موقوف|suspended/.test(fMsg), fMsg);
+  }
 
   section("ban event");
   const banUrl = signed(trUrl("/api/theoremreach/events", { enc_salt: "ban-" + uniq() }));

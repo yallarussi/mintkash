@@ -178,6 +178,9 @@ async function ensureSchema(db) {
     "CREATE TABLE IF NOT EXISTS withdrawals(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, amount INTEGER NOT NULL, method TEXT NOT NULL, wallet TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', note TEXT, created_at TEXT NOT NULL, decided_at TEXT, paid_ref TEXT)",
     "CREATE INDEX IF NOT EXISTS withdrawals_status ON withdrawals(status)",
     "CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, name TEXT NOT NULL, meta TEXT, created_at TEXT NOT NULL)",
+    // A paid payout writes exactly one ledger row. The index is what makes a double click in /admin
+    // impossible to turn into a double debit, whatever the human types in the reference field.
+    "CREATE UNIQUE INDEX IF NOT EXISTS ledger_withdraw_once ON ledger(ref) WHERE kind='withdraw'",
     "CREATE TABLE IF NOT EXISTS daily_claims(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, claim_day TEXT NOT NULL, amount INTEGER NOT NULL, created_at TEXT NOT NULL, UNIQUE(user_id, claim_day))",
     "CREATE TABLE IF NOT EXISTS push_runs(day TEXT PRIMARY KEY, created_at TEXT NOT NULL)",
     "CREATE TABLE IF NOT EXISTS push_subs(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, endpoint TEXT UNIQUE NOT NULL, p256dh TEXT NOT NULL, auth TEXT NOT NULL, created_at TEXT NOT NULL)",
@@ -1444,8 +1447,22 @@ async function handleAdmin(env, request, url) {
     const reason = String(form.get("reason") || "").trim();
     if (action === "approve") {
       if (!paidRef) return new Response(null, { status: 303, headers: { Location: "/admin?err=ref" } });
-      await env.DB.prepare("UPDATE withdrawals SET status='paid', decided_at=?, paid_ref=? WHERE id=? AND status IN ('requested','pending')")
-        .bind(nowIso(), paidRef, id).run();
+      const now = nowIso();
+      // The payout leaves the account the moment it is paid, so the ledger records it: one row,
+      // delta = -amount, kind 'withdraw', in the same batch as the status change. Without this the
+      // balance never falls, available comes back in full after a payout, outstanding overstates the
+      // liability, and a later reversal claws back from money that has already been sent.
+      // The ref is keyed on the withdrawal id, not on the human-typed reference, so it is stable if
+      // someone corrects a reference later, and the partial unique index on (ref) where kind='withdraw'
+      // makes the insert idempotent: a second click changes no status and adds no row.
+      await env.DB.batch([
+        env.DB.prepare("UPDATE withdrawals SET status='paid', decided_at=?, paid_ref=? WHERE id=? AND status IN ('requested','pending')")
+          .bind(now, paidRef, id),
+        env.DB.prepare(
+          "INSERT OR IGNORE INTO ledger(user_id,delta,kind,ref,created_at) " +
+          "SELECT user_id,-amount,'withdraw',?,? FROM withdrawals WHERE id=? AND status='paid'"
+        ).bind("wd:" + id, now, id),
+      ]);
       const w = await env.DB.prepare("SELECT * FROM withdrawals WHERE id=?").bind(id).first();
       if (w) await notify(env, w.user_id, {
         kind: "withdraw",

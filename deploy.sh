@@ -7,7 +7,8 @@
 #   ./deploy.sh rollback <id>       put production back on a specific deployment id
 #   ./deploy.sh status              what is live on staging and production right now
 #
-# Needs: CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID, STAGING_TR_SECRET_KEY (for the test postbacks).
+# Needs: CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID, STAGING_TR_SECRET_KEY (for the test postbacks),
+#        STAGING_ADMIN_TOKEN (so the suite can mark a payout paid and prove the ledger debits it).
 # Works by hand and from CI.
 set -euo pipefail
 
@@ -139,9 +140,10 @@ green "staging is live on $COMMIT"
 if [ "${1:-deploy}" = "--skip-tests" ]; then
   red "SKIPPING THE TEST GATE (--skip-tests). Recording it in the deploy log."
 else
-  need STAGING_TR_SECRET_KEY
+  need STAGING_TR_SECRET_KEY STAGING_ADMIN_TOKEN
   say "critical-path tests against staging, commit $COMMIT"
-  if ! BASE="$STAGING_URL" TR_SECRET_KEY="$STAGING_TR_SECRET_KEY" EXPECT_COMMIT="$COMMIT" node tests/critical.mjs; then
+  if ! BASE="$STAGING_URL" TR_SECRET_KEY="$STAGING_TR_SECRET_KEY" ADMIN_TOKEN="$STAGING_ADMIN_TOKEN" \
+       EXPECT_COMMIT="$COMMIT" node tests/critical.mjs; then
     red "tests failed on $COMMIT. production is untouched, staging stays on that commit for inspection."
     exit 1
   fi
