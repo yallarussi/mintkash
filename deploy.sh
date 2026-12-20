@@ -148,6 +148,25 @@ else
   green "tests passed on $COMMIT"
 fi
 
+# The rate-limit checks need an empty database, so they run against a preview build of staging bound
+# to its own database with the caps turned down. Same source, same commit, different data.
+if [ -n "${CAPS_D1_ID:-}" ]; then
+  say "login-code caps (preview build, its own database)"
+  CAPS_BRANCH=caps-check
+  npx --yes wrangler@3 pages deploy "$DIST" --project-name="$STAGING_PROJECT" --branch="$CAPS_BRANCH" \
+    --commit-hash="$COMMIT" --commit-message="$MSG" --commit-dirty=true 2>&1 | tail -2
+  CAPS_URL="https://$CAPS_BRANCH.$STAGING_PROJECT.pages.dev"
+  if ! CAPS_URL="$CAPS_URL" CAPS_D1_ID="$CAPS_D1_ID" \
+       CF_API_TOKEN="$CLOUDFLARE_API_TOKEN" CF_ACCOUNT_ID="$CLOUDFLARE_ACCOUNT_ID" \
+       node tests/caps.mjs; then
+    red "rate-limit checks failed on $COMMIT. production is untouched."
+    exit 1
+  fi
+  green "caps hold on $COMMIT"
+else
+  red "CAPS_D1_ID not set: skipping the rate-limit checks. Set it to run the full gate."
+fi
+
 say "production -> $PROD_PROJECT"
 deploy_one "$PROD_PROJECT" main
 wait_for_commit "$PROD_URL" "$PROD_PROJECT" "$COMMIT" || { red "production did not report $COMMIT; roll back with ./deploy.sh rollback"; exit 1; }

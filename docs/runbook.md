@@ -3,6 +3,20 @@
 Everything here is built, deployed and tested as of 2026-12-20. If you are reading this because
 something broke, jump to [Alerts](#alerts) or [Rollback](#rollback).
 
+## The gate also checks the login-code caps
+
+`./deploy.sh` deploys the same commit to a preview branch of the staging project (`caps-check`) before
+it touches production. That preview is bound to its own empty database, `mintkash-caps`, with the caps
+turned down (`CODE_PER_ACCOUNT_HOUR=2`, `CODE_PER_IP_HOUR=3`). `tests/caps.mjs` then proves four things
+there: three code requests from one network are allowed and the fourth is refused with a 429 that says
+why; a request carrying `CODE_PER_ACCOUNT_HOUR=9999` in its query or headers is still refused, so the
+limits come from the worker's configuration and not from anything a caller sends; and a third code for
+one account inside the hour is refused with the account message rather than the network one.
+
+The production values are 6 per account and 12 per network per hour. The low numbers exist only in the
+preview configuration, so a full gate run never exhausts the limits the functional suite needs. Set
+`CAPS_D1_ID` (the `mintkash-caps` database id) or the gate skips this step and says so.
+
 ## What runs where
 
 | Thing | Where | What it is |
