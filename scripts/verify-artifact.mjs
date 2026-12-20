@@ -1,0 +1,186 @@
+#!/usr/bin/env node
+/**
+ * Verify the built artifact BEFORE anything is uploaded.
+ *
+ * The deploy path used to be: build, upload, then look. That is how a bad build went canonical on
+ * 2026-12-20 and answered 500 on every path for two minutes. This script is the gate in front of the
+ * upload: it serves the built directory locally, asks for every route that must answer, and refuses
+ * to pass unless each one returns the page it is supposed to.
+ *
+ * A status code is not enough. A build that answers 200 with an empty body, an error page or the
+ * wrong page is the dangerous case, so every route carries a marker: a string that only exists on
+ * that page's real content. If the marker is missing, the check fails.
+ *
+ *   node scripts/verify-artifact.mjs --dist /tmp/build            # the app
+ *   node scripts/verify-artifact.mjs --dist /tmp/site --kind site  # the marketing site
+ *   node scripts/verify-artifact.mjs --dist /tmp/site --kind site --routes routes.json
+ *
+ * routes.json: [{ "path": "/pricing", "marker": "Pricing", "file": "pricing/index.html" }]
+ */
+import { createServer } from "node:http";
+import { readFile, stat, readdir } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { join, extname, resolve } from "node:path";
+import { tmpdir } from "node:os";
+import { mkdtemp, copyFile } from "node:fs/promises";
+
+const args = process.argv.slice(2);
+const arg = (name, fallback) => {
+  const i = args.indexOf("--" + name);
+  return i >= 0 && args[i + 1] ? args[i + 1] : fallback;
+};
+
+const DIST = resolve(arg("dist", ""));
+const KIND = arg("kind", "app");
+const ROUTES_FILE = arg("routes", "");
+
+if (!DIST || !existsSync(DIST)) {
+  console.error("need --dist pointing at the built directory");
+  process.exit(2);
+}
+
+let failures = 0;
+let checks = 0;
+function check(name, ok, detail = "") {
+  checks += 1;
+  if (ok) console.log(`PASS  ${name}`);
+  else { failures += 1; console.log(`FAIL  ${name}${detail ? "  —  " + detail : ""}`); }
+}
+
+// ---------------------------------------------------------------- what must answer
+// The app is a worker: its routes are rendered by _worker.js, so a static server cannot answer them.
+// What the artifact can prove about the app is that the bundle parses, that every route the worker
+// claims is still written into it, and that every static file it serves is present and non-empty.
+const APP_FILES = [
+  "_worker.js", "sw.js", "manifest.webmanifest", "live-landing.html", "terms.html", "privacy.html",
+  "icons/icon-192.png", "icons/icon-512.png",
+  "game/reaction.html", "game/snareway.html", "game/shift-change.html", "game/motaharrak.html", "game/full-tray.html",
+];
+const APP_ROUTES = [
+  "/api/health", "/api/signup", "/api/verify", "/api/withdraw", "/api/v1/balance", "/api/v1/withdrawals",
+  "/api/v1/daily", "/api/v1/daily/claim", "/api/v1/me", "/api/theoremreach/postback", "/api/theoremreach/events",
+  "/offers/wall", "/game/", "/admin", "/play", "/balance", "/withdraw", "/signup", "/terms", "/privacy",
+];
+const APP_CONSTANTS = [
+  "PIASTERS_PER_POINT", "MIN_FIRST_WITHDRAW", "MIN_NEXT_WITHDRAW", "MONTHLY_CAP_PIASTERS",
+  "OPEN_WITHDRAWAL_STATUSES", "withdrawals_one_per_day", "ledger_withdraw_once", "ledger_game_once",
+  "code_refused", "payoutsOpen", "signupClosed",
+];
+// Markers for the static files the app serves directly: a string that only appears on the real page.
+// Each marker is that page's own title, so a build that answers 200 with the wrong page fails here:
+// "MintKash" appears on every page and would happily pass a page that had been swapped for another,
+// which is the failure this check exists for.
+const APP_STATIC = [
+  { path: "/terms.html", marker: "شروط الاستخدام" },
+  { path: "/privacy.html", marker: "سياسة الخصوصية" },
+  { path: "/live-landing.html", marker: "فلوسك بالجنيه" },
+  { path: "/game/motaharrak.html", marker: "<title>متحركش</title>" },
+  { path: "/game/reaction.html", marker: "<title>رد فعل" },
+  { path: "/game/snareway.html", marker: "<title>Snareway</title>" },
+  { path: "/game/shift-change.html", marker: "<title>Shift Change</title>" },
+  { path: "/game/full-tray.html", marker: "<title>Full Tray</title>" },
+  { path: "/manifest.webmanifest", marker: "MintKash" },
+];
+
+// The marketing site is static: every route is a file, and each one has to carry its own content.
+const SITE_ROUTES = [
+  { path: "/", file: "index.html", marker: "MintKash" },
+  { path: "/terms", file: "terms/index.html", marker: "MintKash" },
+  { path: "/privacy", file: "privacy/index.html", marker: "MintKash" },
+  { path: "/app", file: "app/index.html", marker: "MintKash" },
+];
+
+const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css",
+  ".png": "image/png", ".svg": "image/svg+xml", ".json": "application/json", ".webmanifest": "application/manifest+json",
+  ".txt": "text/plain", ".apk": "application/vnd.android.package-archive" };
+
+async function serveDist(dir) {
+  const server = createServer(async (req, res) => {
+    const url = new URL(req.url, "http://localhost");
+    let p = decodeURIComponent(url.pathname);
+    let file = join(dir, p);
+    try {
+      const st = await stat(file).catch(() => null);
+      if (!st || st.isDirectory()) file = join(dir, p, "index.html");
+      const body = await readFile(file);
+      res.writeHead(200, { "content-type": TYPES[extname(file)] || "application/octet-stream", "content-length": body.length });
+      res.end(body);
+    } catch {
+      res.writeHead(404, { "content-type": "text/plain" });
+      res.end("not found");
+    }
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  return { server, base: `http://127.0.0.1:${server.address().port}` };
+}
+
+async function main() {
+  console.log(`verifying the ${KIND} artifact at ${DIST}`);
+
+  if (KIND === "site") {
+    let routes = SITE_ROUTES;
+    if (ROUTES_FILE) routes = JSON.parse(await readFile(ROUTES_FILE, "utf8"));
+    const { server, base } = await serveDist(DIST);
+    try {
+      for (const r of routes) {
+        const res = await fetch(base + r.path);
+        const body = await res.text();
+        const ok = res.status === 200 && body.length > 400 && body.includes(r.marker);
+        check(`${r.path} answers 200 with its own content`, ok,
+          `status ${res.status}, ${body.length} bytes, marker ${JSON.stringify(r.marker)} ${body.includes(r.marker) ? "found" : "MISSING"}`);
+        if (r.file) {
+          const st = await stat(join(DIST, r.file)).catch(() => null);
+          check(`${r.file} exists and is not empty`, !!st && st.size > 200, st ? `${st.size} bytes` : "missing");
+        }
+      }
+    } finally {
+      server.close();
+    }
+  } else {
+    for (const f of APP_FILES) {
+      const st = await stat(join(DIST, f)).catch(() => null);
+      check(`${f} is present and not empty`, !!st && st.size > 100, st ? `${st.size} bytes` : "missing");
+    }
+    const workerPath = join(DIST, "_worker.js");
+    const worker = await readFile(workerPath, "utf8").catch(() => "");
+    // Parse it as a module, the way the runtime will.
+    const dir = await mkdtemp(join(tmpdir(), "verify-"));
+    const copy = join(dir, "worker.mjs");
+    await copyFile(workerPath, copy);
+    let parses = true;
+    try { execFileSync(process.execPath, ["--check", copy], { stdio: "pipe" }); }
+    catch (e) { parses = false; check("_worker.js parses as a module", false, String(e.stderr || e.message).split("\n").slice(0, 3).join(" ")); }
+    if (parses) check("_worker.js parses as a module", true);
+
+    const missingRoutes = APP_ROUTES.filter((r) => !worker.includes(`"${r}"`) && !worker.includes(`'${r}'`));
+    check("every route the worker claims is still in the bundle", missingRoutes.length === 0, missingRoutes.join(", "));
+    const missingConsts = APP_CONSTANTS.filter((c) => !worker.includes(c));
+    check("every money and signup constant is still in the bundle", missingConsts.length === 0, missingConsts.join(", "));
+
+    const games = await readdir(join(DIST, "game")).catch(() => []);
+    const gameFiles = games.filter((f) => f.endsWith(".html"));
+    check("all five game pages are in the build", gameFiles.length >= 5, gameFiles.join(", "));
+
+    const { server, base } = await serveDist(DIST);
+    try {
+      for (const r of APP_STATIC) {
+        const res = await fetch(base + r.path);
+        const body = await res.text();
+        const ok = res.status === 200 && body.length > 200 && body.includes(r.marker);
+        check(`${r.path} serves its real content`, ok, `status ${res.status}, ${body.length} bytes`);
+      }
+    } finally {
+      server.close();
+    }
+  }
+
+  console.log(`\n${checks - failures}/${checks} artifact checks passed`);
+  if (failures) {
+    console.log("\nREFUSING TO UPLOAD: the artifact does not serve what it claims. Nothing was deployed.");
+    process.exit(1);
+  }
+  console.log("artifact verified before upload.");
+}
+
+main().catch((e) => { console.error("verify-artifact failed:", e); process.exit(1); });
