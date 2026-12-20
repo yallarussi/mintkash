@@ -94,6 +94,23 @@ const ptsToPiasters = (points) => Math.round(Number(points || 0) * PIASTERS_PER_
 const num = (n) => Number(n || 0).toLocaleString("en-US");
 const L = (lang, ar, en) => (lang === "en" ? en : ar);
 const dirOf = (lang) => (lang === "en" ? "ltr" : "rtl");
+// Arabic counts need four forms: 1, 2, 3-10, 11+. English needs two. Never print "1 استبيانات".
+function cnt(n, lang, ar, en) {
+  const v = Number(n || 0);
+  if (lang === "en") return `${num(v)} ${v === 1 ? en.one : en.many}`;
+  if (v === 1) return ar.one;
+  if (v === 2) return ar.two;
+  if (v >= 3 && v <= 10) return `${num(v)} ${ar.few}`;
+  return `${num(v)} ${ar.many}`;
+}
+const FORMS = {
+  survey: { ar: { one: "استبيان واحد", two: "استبيانان", few: "استبيانات", many: "استبيانًا" }, en: { one: "survey", many: "surveys" } },
+  point: { ar: { one: "نقطة واحدة", two: "نقطتان", few: "نقاط", many: "نقطة" }, en: { one: "point", many: "points" } },
+  friend: { ar: { one: "صاحب واحد", two: "صاحبان", few: "أصدقاء", many: "صاحبًا" }, en: { one: "friend", many: "friends" } },
+  day: { ar: { one: "يوم واحد", two: "يومان", few: "أيام", many: "يومًا" }, en: { one: "day", many: "days" } },
+  payout: { ar: { one: "سحبة واحدة", two: "سحبتان", few: "سحبات", many: "سحبة" }, en: { one: "payout", many: "payouts" } },
+};
+
 const both = (piasters, lang) => `${num(pts(piasters))} ${L(lang, "نقطة", "pts")} <span style="color:var(--muted);font-weight:600">(${egp(piasters)} ${L(lang, "جنيه", "EGP")})</span>`;
 
 function json(data, status = 200, headers = {}) {
@@ -625,8 +642,8 @@ function dashboardPage(u, stats, withdrawals, daily, env, tasks, lang = "ar") {
     <div class="muted">${L(lang, "رصيدك", "Your balance")}</div>
     <div class="balance">${num(pts(balance))} <span style="font-size:18px;color:var(--muted)">${L(lang, "نقطة", "points")}</span></div>
     <div class="muted" style="font-size:15px">= ${egp(balance)} ${L(lang, "جنيه", "EGP")}</div>
-    <div class="row" style="margin-top:12px"><span>${L(lang, "استبيانات مكتملة", "Completed surveys")}</span><b>${stats.surveys}</b></div>
-    <div class="row"><span>${L(lang, "أصدقاء جابوا نقاط لك", "Friends who earned you points")}</span><b>${stats.refs || 0}</b></div>
+    <div class="row" style="margin-top:12px"><span>${L(lang, "استبيانات مكتملة", "Completed surveys")}</span><b>${cnt(stats.surveys, lang, FORMS.survey.ar, FORMS.survey.en)}</b></div>
+    <div class="row"><span>${L(lang, "أصدقاء جابوا نقاط لك", "Friends who earned you points")}</span><b>${cnt(stats.refs || 0, lang, FORMS.friend.ar, FORMS.friend.en)}</b></div>
     <div class="row"><span>${L(lang, "الحساب اتعمل", "Account created")}</span><b>${arDate(u.created_at, lang)}</b></div>
   </div>
 
@@ -635,7 +652,7 @@ function dashboardPage(u, stats, withdrawals, daily, env, tasks, lang = "ar") {
   <div class="streakbox">
     <div style="flex:1">
       <div class="muted">${L(lang, "ستريكك", "Your streak")}</div>
-      <b>${daily.streak} ${daily.streak === 1 ? L(lang, "يوم", "day") : L(lang, "يوم", "days")}</b>
+      <b>${cnt(daily.streak, lang, FORMS.day.ar, FORMS.day.en)}</b>
       <div class="muted">${daily.claimedToday
         ? L(lang, "استلمت مكافأة النهاردة. كمّل بكرة عشان الستريك يزيد.", "Today's reward is in. Come back tomorrow to keep the streak.")
         : L(lang, `مكافأة النهاردة ${num(daily.nextAmount)} نقطة مستنياك.`, `Today's ${num(daily.nextAmount)}-point reward is waiting.`)}</div>
@@ -1602,7 +1619,7 @@ function dailyPage(d, lang = "ar") {
   ${nav("daily", lang)}
   <div class="card">
     <div class="muted">${L(lang, "ستريكك", "Your streak")}</div>
-    <div class="balance">${d.streak} <span style="font-size:16px;color:var(--muted)">${L(lang, "يوم متتالي", d.streak === 1 ? "day in a row" : "days in a row")}</span></div>
+    <div class="balance">${cnt(d.streak, lang, FORMS.day.ar, FORMS.day.en)} <span style="font-size:16px;color:var(--muted)">${L(lang, "متتالي", "in a row")}</span></div>
     <p class="muted" style="margin-top:6px">${L(lang, "كل يوم بتدخل فيه بتاخد مكافأة ثابتة، وبتكمّل الستريك. لو فوّت يوم، الستريك بيرجع من الأول.", "Every day you check in you get a fixed reward and the streak grows. Miss a day and the streak restarts.")}</p>
     ${d.claimedToday
       ? `<div class="hint" style="margin-top:14px">${L(lang, `استلمت ${num(d.todayAmount)} نقطة النهاردة. بكرة ${num(d.nextAmount)} نقطة لو دخلت واستلمت.`, `You collected ${num(d.todayAmount)} points today. ${num(d.nextAmount)} more tomorrow if you check in.`)}</div>`
@@ -1675,7 +1692,7 @@ function invitePage(u, stats, lang = "ar") {
     <label>${L(lang, "لينك الدعوة", "Invite link")}</label>
     <div class="copy"><input value="${link}" readonly dir="ltr" id="link">
       <button type="button" onclick="navigator.clipboard.writeText(document.getElementById('link').value);this.textContent='${L(lang, "تم", "Copied")}'">${L(lang, "انسخ", "Copy")}</button></div>
-    <div class="row" style="margin-top:16px"><span>${L(lang, "أصدقاء سجّلوا بكودك", "Friends who signed up")}</span><b>${stats.refs || 0}</b></div>
+    <div class="row" style="margin-top:16px"><span>${L(lang, "أصدقاء سجّلوا بكودك", "Friends who signed up")}</span><b>${cnt(stats.refs || 0, lang, FORMS.friend.ar, FORMS.friend.en)}</b></div>
     <div class="row"><span>${L(lang, "نقاط كسبتها من الإحالة", "Points earned from referrals")}</span><b style="color:var(--mint-deep)">${both(ptsToPiasters(stats.refPoints || 0), lang)}</b></div>
     <p class="muted" style="margin-top:10px;font-size:12.5px">${L(lang,
       `المكافأة بتتحسب مرة واحدة لكل صاحب، وبحد أقصى ${REFERRAL_MONTHLY_CAP} إحالة متحققة في الشهر. الحسابات المكررة بتترفض ومش بتاخد حاجة.`,
@@ -1749,7 +1766,7 @@ function proofsPage(list, totals, lang = "ar") {
     "كل سطر هنا سحبة حقيقية اتحوّلت لصاحبها على إنستاباي أو فودافون كاش. الصفحة بتتعلّم لوحدها أول ما الدفع بيتم.",
     "Every line here is a real payout that reached its owner through InstaPay or Vodafone Cash. The page fills by itself as payouts are made.")}</p>
   <div class="card">
-    <div class="row"><span>${L(lang, "سحوبات مدفوعة", "Paid payouts")}</span><b>${num(totals.count)}</b></div>
+    <div class="row"><span>${L(lang, "سحوبات مدفوعة", "Paid payouts")}</span><b>${cnt(totals.count, lang, FORMS.payout.ar, FORMS.payout.en)}</b></div>
     <div class="row"><span>${L(lang, "إجمالي اللي اتحوّل", "Total transferred")}</span><b>${egp(totals.sum)} ${L(lang, "جنيه", "EGP")}</b></div>
   </div>
   <div class="card">
@@ -1799,11 +1816,22 @@ async function wallPage(env, userId, lang = "ar") {
   await env.DB.prepare("INSERT INTO tr_sessions(transaction_id,user_id,created_at) VALUES(?,?,?)")
     .bind(transactionId, userId, nowIso()).run();
   const entry = await trEntryUrl(env, userId, transactionId);
-  return shell(L(lang, "الاستبيانات · MintKash", "Surveys · MintKash"), `
-  <div class="wall">
-    <header><span>${L(lang, "استبيانات", "Surveys")}</span><a href="/offers">${L(lang, "رجوع", "Back")}</a></header>
-    <iframe src="${entry}" title="TheoremReach" allow="clipboard-write"></iframe>
-  </div>`, "<style>body{background:#fff}</style>", lang);
+  // A bare document: no app shell, no max-width column, nothing that can squeeze the wall.
+  return new Response(`<!DOCTYPE html>
+<html lang="${lang}" dir="${dirOf(lang)}"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>${L(lang, "الاستبيانات · MintKash", "Surveys · MintKash")}</title>
+<style>
+  html,body{margin:0;padding:0;height:100%;background:#fff;overflow:hidden}
+  iframe{position:fixed;inset:0;width:100%;height:100%;border:0;display:block}
+  .back{position:fixed;top:10px;inset-inline-start:10px;z-index:5;background:#fff;border:1px solid #E3E8E4;
+        border-radius:999px;padding:7px 14px;font:800 13px 'Cairo',system-ui,sans-serif;color:#0A8A5F;text-decoration:none;
+        box-shadow:0 2px 8px rgba(11,31,26,.12)}
+</style></head>
+<body>
+<a class="back" href="/offers">${L(lang, "رجوع", "Back")}</a>
+<iframe src="${entry}" title="TheoremReach" dir="ltr" allow="clipboard-write"></iframe>
+</body></html>`, { headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } });
 }
 
 // TheoremReach signs the full entry URL with HMAC-SHA1 of the secret key, base64url encoded.
