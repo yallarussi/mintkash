@@ -126,6 +126,23 @@ fixed; the gate applies again.
 - To wipe it: `npx wrangler d1 execute mintkash-staging --remote --command "DELETE FROM users"` plus
   the tables you care about, or recreate the database. The suite is written to tolerate leftovers.
 
+### Staging test accounts
+
+Two, created and re-armed by `node scripts/seed-staging.mjs` (needs `CF_API_TOKEN`, `CF_ACCOUNT_ID`,
+`STAGING_D1_ID`). Run it before walking a payout: it clears the payout account's earlier requests and
+puts its balance back.
+
+| Email | Phone | Code | Balance | What it is for |
+| --- | --- | --- | --- | --- |
+| `seed-test@mintkash.test` | `01000000009` | `111111` | 9.00 EGP | under the 50 EGP minimum: exercises the refusal |
+| `seed-payout@mintkash.test` | `01000000008` | `222222` | 100.00 EGP | can request a payout |
+
+**The phone number is required and must match the table.** `/signup` takes email and phone together;
+an existing email with a different phone answers 409 and never shows the code field, which looks like
+"the code field never appears". Sign in at https://mintkash-staging.pages.dev/signup with both fields,
+then enter the code. Both accounts are `status='qa'` (hidden from the public proofs page) and carry
+"seed-test" in the address so they can never be mistaken for real users.
+
 ## Secrets and renewal
 
 | Secret | Where | Renewal |

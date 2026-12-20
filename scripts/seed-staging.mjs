@@ -30,7 +30,7 @@ if (!ACCOUNT || !DB || !TOKEN) {
 // the payout path itself can be walked. Both are marked by "seed-test" in the address and by status qa.
 const ACCOUNTS = [
   { email: "seed-test@mintkash.test", phone: "01000000009", code: "111111", piasters: 900, ref: "SEEDMK", note: "below the 50 EGP minimum, cannot withdraw" },
-  { email: "seed-payout@mintkash.test", phone: "01000000008", code: "222222", piasters: 6000, ref: "SEEDPO", note: "60 EGP, can request a payout" },
+  { email: "seed-payout@mintkash.test", phone: "01000000008", code: "222222", piasters: 10000, ref: "SEEDPO", note: "100 EGP, can request a payout", resetWithdrawals: true },
 ];
 const now = new Date().toISOString();
 
@@ -60,20 +60,26 @@ for (const a of ACCOUNTS) {
     console.log(`user ${id} (${a.email}) already there`);
   }
 
+  // The payout fixture has to be usable every time: clear the requests a previous walk left behind,
+  // and put the balance back where the fixture says it is.
+  if (a.resetWithdrawals) {
+    await d1("DELETE FROM withdrawals WHERE user_id=?", [id]);
+    console.log("  cleared earlier payout requests");
+  }
   const bal = await d1("SELECT COALESCE(SUM(delta),0) AS b FROM ledger WHERE user_id=?", [id]);
   const have = Number(bal[0].b || 0);
-  if (have < a.piasters) {
+  if (have !== a.piasters) {
     await d1("INSERT INTO ledger(user_id,delta,kind,ref,created_at) VALUES(?,?,?,?,?)", [id, a.piasters - have, "adjust", "seed-test", now]);
-    console.log(`  topped the balance to ${(a.piasters / 100).toFixed(2)} EGP`);
+    console.log(`  balance set to ${(a.piasters / 100).toFixed(2)} EGP`);
   }
 
-  const codes = await d1("SELECT id FROM email_codes WHERE user_id=? AND used=0", [id]);
-  if (!codes.length) {
-    const expires = new Date(Date.now() + 3650 * 86400000).toISOString();
-    await d1("INSERT INTO email_codes(user_id,code_hash,expires_at,used,attempts,created_at) VALUES(?,?,?,0,0,?)",
-      [id, sha256(a.code), expires, now]);
-    console.log("  installed the fixed login code");
-  }
+  // The verify step uses the newest unused code, so any signup attempt in between would shadow the
+  // fixed one. Clear the stale ones and re-arm the known code every time this runs.
+  await d1("DELETE FROM email_codes WHERE user_id=? AND used=0", [id]);
+  const expires = new Date(Date.now() + 3650 * 86400000).toISOString();
+  await d1("INSERT INTO email_codes(user_id,code_hash,expires_at,used,attempts,created_at) VALUES(?,?,?,0,0,?)",
+    [id, sha256(a.code), expires, now]);
+  console.log("  re-armed the fixed login code");
 
   const check = await d1(
     "SELECT u.id,u.email,u.status,(SELECT COALESCE(SUM(delta),0) FROM ledger WHERE user_id=u.id) AS piasters FROM users u WHERE u.email=?",
