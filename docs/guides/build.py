@@ -3,27 +3,48 @@
 # Change a number here and re-run: the prose in all pages follows.
 import json, os, re, sys, pathlib
 
-NUMBERS = {
+NUMBERS = {}
+
+# ---- the only inputs. Everything user-facing is derived from these three plus the ladder.
+LADDER = [10, 12, 15, 20, 25, 30, 40]   # STREAK_LADDER in _worker.js; credited as POINTS (x3 piasters)
+PPP = 3                                  # PIASTERS_PER_POINT
+GAME_PTS_ROUND, GAME_ROUNDS_DAY = 5, 3   # GAME_POINTS_PER_ROUND, GAME_ROUNDS_PER_DAY
+FIRST_EGP_PIASTERS, NEXT_EGP_PIASTERS = 5000, 10000
+CAP_PIASTERS = 400000
+
+GAME_PTS_DAY = GAME_PTS_ROUND * GAME_ROUNDS_DAY
+GAME_P_DAY = GAME_PTS_DAY * PPP
+_days, _cum = [], 0
+for i, v in enumerate(LADDER):
+    _bonus = v * PPP
+    _cum += GAME_P_DAY + _bonus
+    _days.append({"day": i + 1, "game": GAME_P_DAY, "bonus": _bonus, "total": GAME_P_DAY + _bonus, "cum": _cum})
+FLAT_P_DAY = GAME_P_DAY + LADDER[-1] * PPP
+DAYS_TO_FIRST = len(LADDER)
+_c = _cum
+while _c < FIRST_EGP_PIASTERS:
+    _c += FLAT_P_DAY
+    DAYS_TO_FIRST += 1
+
+egp = lambda p: "%.2f" % (p / 100)
+NUMBERS.update({
     "UPDATED": "20 ديسمبر 2026",
-    # the rate, one place
-    "PTS": "1,000", "EGP_PER_PTS": "30.00", "PIASTERS": "3",
-    # payout rules
-    "FIRST_EGP": "50.00", "FIRST_PTS": "1,667",
-    "NEXT_EGP": "100.00", "NEXT_PTS": "3,334",
-    "PER_DAY": "1", "CAP_EGP": "4,000", "CAP_PTS": "133,334", "FEE": "0.00",
-    # what you can earn today
-    "GAME_PTS": "5", "GAME_EGP_ROUND": "0.15", "GAME_ROUNDS": "3", "GAME_PTS_DAY": "15", "GAME_EGP_DAY": "0.45",
-    "STREAK_LOW": "0.10", "STREAK_HIGH": "0.40",
-    "DAY_LOW": "0.55", "DAY_HIGH": "0.85",
-    "DAYS_FIRST": "61", "WEEKS_FIRST": "حوالي شهرين",
-    "PLATFORM_GAME_PTS": "500", "PLATFORM_GAME_EGP": "15.00",
-    "REF_PTS": "250", "REF_EGP": "7.50", "REF_CAP": "20",
-    # table rows for the conversion page (points -> EGP)
+    "PTS": "1,000", "EGP_PER_PTS": "30.00", "PIASTERS": str(PPP),
+    "FIRST_EGP": egp(FIRST_EGP_PIASTERS), "FIRST_PTS": "{:,}".format(round(FIRST_EGP_PIASTERS / PPP)),
+    "NEXT_EGP": egp(NEXT_EGP_PIASTERS), "NEXT_PTS": "{:,}".format(round(NEXT_EGP_PIASTERS / PPP)),
+    "PER_DAY": "1", "CAP_EGP": egp(CAP_PIASTERS), "CAP_PTS": "{:,}".format(round(CAP_PIASTERS / PPP)), "FEE": "0.00",
+    "GAME_PTS": str(GAME_PTS_ROUND), "GAME_ROUNDS": str(GAME_ROUNDS_DAY),
+    "GAME_PTS_DAY": str(GAME_PTS_DAY), "GAME_EGP_DAY": egp(GAME_P_DAY), "GAME_EGP_ROUND": egp(GAME_PTS_ROUND * PPP),
+    "STREAK_LOW": egp(LADDER[0] * PPP), "STREAK_HIGH": egp(LADDER[-1] * PPP),
+    "DAY_LOW": egp(GAME_P_DAY + LADDER[0] * PPP), "DAY_HIGH": egp(FLAT_P_DAY),
+    "SUM7": egp(_cum), "DAYS_FIRST": str(DAYS_TO_FIRST),
+    "PLATFORM_GAME_PTS": "500", "PLATFORM_GAME_EGP": egp(500 * PPP),
+    "REF_PTS": "250", "REF_EGP": egp(250 * PPP), "REF_CAP": "20",
     "CONV_ROWS": [
         ("100", "3.00"), ("250", "7.50"), ("500", "15.00"), ("1,000", "30.00"),
         ("1,667", "50.01"), ("3,334", "100.02"), ("5,000", "150.00"), ("133,334", "4,000.02"),
     ],
-}
+})
 
 ROOT = "/tmp/site"
 PAGES = pathlib.Path("/tmp/gen/pages")
@@ -98,6 +119,14 @@ def render(tpl, slug, title, desc, h1):
         '<tr><td class="num">%s</td><td class="num">%s جنيه</td></tr>' % (p, e) for p, e in NUMBERS["CONV_ROWS"]
     )
     body = body.replace("{{CONV_TABLE}}", rows)
+    day_rows = "".join(
+        "<tr><td>%d</td><td>%s جنيه</td><td>%s جنيه</td><td>%s جنيه</td><td>%s</td></tr>"
+        % (d["day"], egp(d["game"]), egp(d["bonus"]), egp(d["total"]), egp(d["cum"]).rstrip("0").rstrip(".") if False else egp(d["cum"]))
+        for d in _days
+    )
+    day_rows += ('<tr><td>8 وأي يوم بعده</td><td>%s</td><td>%s</td><td>%s</td><td>+%s كل يوم</td></tr>'
+                 % (egp(GAME_P_DAY), egp(LADDER[-1] * PPP), egp(FLAT_P_DAY), egp(FLAT_P_DAY)))
+    body = body.replace("{{DAY_TABLE}}", day_rows)
     url = "https://mintkash.com/guides/" + ((slug + "/") if slug else "")
     head = HEAD.format(title=title, desc=desc, slug=slug, h1=h1, url=url)
     return head + body + FOOT
@@ -114,6 +143,10 @@ def main():
                 sys.exit("missing %s in %s" % (key, f))
             meta[key] = m.group(1).strip()
         body = re.sub(r"^<!--(slug|title|desc|h1):.*?-->\s*$", "", text, flags=re.M)
+        for k in ("title", "desc", "h1"):
+            for nk, nv in NUMBERS.items():
+                if isinstance(nv, str):
+                    meta[k] = meta[k].replace("{{%s}}" % nk, nv)
         html = render(body, meta["slug"], meta["title"], meta["desc"], meta["h1"])
         d = os.path.join(ROOT, "guides", meta["slug"].strip("/"))
         os.makedirs(d, exist_ok=True)
