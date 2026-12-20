@@ -72,6 +72,21 @@ def asset_version(asset):
     return m.group(1)
 
 CSS_V, TOKENS_V = asset_version("site.css"), asset_version("tokens.css")
+FONT400_V, FONT700_V = asset_version("fonts/plex-arabic-400.woff2"), asset_version("fonts/plex-arabic-700.woff2")
+
+# The favicon is not under /assets/, so it has its own line to read. Same rule: the guides take the
+# version from the site instead of pinning a literal that can drift.
+def favicon_version():
+    home = SITE_DIR / "index.html"
+    try:
+        html = home.read_text(encoding="utf-8")
+    except OSError as e:
+        sys.exit("FAILED: cannot read %s (%s)." % (home, e.strerror or e))
+    m = re.search(r"/favicon\.svg\?v=([0-9a-f]+)", html)
+    if not m:
+        sys.exit("FAILED: %s does not pin /favicon.svg?v=<version>." % home)
+    return m.group(1)
+FAVICON_V = favicon_version()
 if "--out" in sys.argv:
     OUT = pathlib.Path(sys.argv[sys.argv.index("--out") + 1]).resolve()
 
@@ -90,9 +105,9 @@ HEAD = """<!doctype html>
 <meta property="og:url" content="{url}">
 <meta property="og:locale" content="ar_EG">
 <meta name="theme-color" content="#FAF7F1">
-<link rel="icon" href="/favicon.svg" type="image/svg+xml">
-<link rel="preload" href="/assets/fonts/plex-arabic-700.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="preload" href="/assets/fonts/plex-arabic-400.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="icon" href="/favicon.svg?v={favicon_ver}" type="image/svg+xml">
+<link rel="preload" href="/assets/fonts/plex-arabic-700.woff2?v={font700_ver}" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/assets/fonts/plex-arabic-400.woff2?v={font400_ver}" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/assets/tokens.css?v={tokens_ver}">
 <link rel="stylesheet" href="/assets/site.css?v={css_ver}">
 <script defer src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{{"token": "cc17feb7e5a2454683400b998316a971"}}'></script>
@@ -154,7 +169,8 @@ def render(tpl, slug, title, desc, h1):
                  % (egp(GAME_P_DAY), egp(LADDER[-1] * PPP), egp(FLAT_P_DAY), egp(FLAT_P_DAY)))
     body = body.replace("{{DAY_TABLE}}", day_rows)
     url = "https://mintkash.com/guides/" + ((slug + "/") if slug else "")
-    head = HEAD.format(title=title, desc=desc, slug=slug, h1=h1, url=url, css_ver=CSS_V, tokens_ver=TOKENS_V)
+    head = HEAD.format(title=title, desc=desc, slug=slug, h1=h1, url=url, css_ver=CSS_V, tokens_ver=TOKENS_V,
+                        font400_ver=FONT400_V, font700_ver=FONT700_V, favicon_ver=FAVICON_V)
     return head + body + FOOT
 
 

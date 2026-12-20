@@ -237,6 +237,35 @@ async function main() {
       check(`all ${pages.length} pages pin the same stylesheet versions as the home page`, drift.length === 0,
         drift.slice(0, 3).join("; ") + (drift.length > 3 ? ` (+${drift.length - 3} more)` : ""));
 
+      // No page may reference an asset without a version. /assets/* is served immutable for a year, so
+      // an unversioned reference is a file that can never be updated for anyone who already loaded it.
+      // The APK is exempt: its filename carries the version and it is cached for an hour, not a year.
+      {
+        const htmls = [];
+        async function walk(dir) {
+          for (const e of await readdir(dir, { withFileTypes: true })) {
+            const p = join(dir, e.name);
+            if (e.isDirectory()) await walk(p);
+            else if (e.name.endsWith(".html")) htmls.push(p);
+          }
+        }
+        await walk(DIST);
+        const bare = [];
+        let refs = 0;
+        for (const f of htmls) {
+          const body = await readFile(f, "utf8");
+          for (const m of body.matchAll(/(?:href|src)="(\/[^"]*\.(?:css|js|woff2|webp|png|svg))"/g)) {
+            const ref = m[1];
+            // /cdn-cgi/* is Cloudflare's own email-obfuscation script, injected at the edge. It is not
+            // ours to version. The APK is exempt too: its filename carries the version.
+            if (ref.endsWith(".apk") || ref.startsWith("/cdn-cgi/")) continue;
+            refs += 1;
+            if (!ref.includes("?v=")) bare.push(`${f.slice(DIST.length + 1)}: ${ref}`);
+          }
+        }
+        check(`every asset reference is versioned (${refs} refs in ${htmls.length} pages)`, bare.length === 0,
+          bare.slice(0, 5).join(" | "));
+      }
       for (const r of SITE_FILES) {
         const p = join(DIST, r.file);
         const st = await stat(p).catch(() => null);
