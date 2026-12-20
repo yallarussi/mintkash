@@ -2193,7 +2193,7 @@ async function handleTrPostback(env, request, url) {
     if (unmatched) await logEvent(env, creditUser, "credit_without_session", { transaction_id: transactionId, reward });
     await notify(env, creditUser, { kind: "survey", title: "نقاط الاستبيان وصلت", body: `+${reward} نقطة في رصيدك.`, href: "/balance" });
   }
-  return json({ ok: true, status: result.duplicate ? "duplicate" : "credited", points: reward, unmatched });
+  return json({ ok: true, status: result.blocked ? "blocked" : (result.duplicate ? "duplicate" : "credited"), points: reward, unmatched });
 }
 
 // ---------------------------------------------------------------- JSON API (v1)

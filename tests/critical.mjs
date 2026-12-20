@@ -176,12 +176,12 @@ async function main() {
 
   section("the games are reachable and listed");
   const play = await req("GET", "/play", { jar: a.jar });
-  const gameLinks = [...new Set((play.text.match(/\/game\/[a-z-]+\.html/g) || []))];
+  const gameLinks = [...new Set([...play.text.matchAll(/href="\/game\/([a-z0-9-]+)"/g)].map((m) => m[1]))];
   check("/play answers 200 with a session", play.status === 200, `status ${play.status}`);
   check("/play lists at least five games", gameLinks.length >= 5, `found ${gameLinks.length}: ${gameLinks.join(", ")}`);
-  for (const href of gameLinks.slice(0, 6)) {
-    const g = await req("GET", href, { jar: a.jar });
-    check(`game file ${href} answers 200`, g.status === 200, `status ${g.status}`);
+  for (const slug of gameLinks.slice(0, 6)) {
+    const g = await req("GET", "/game/" + slug, { jar: a.jar });
+    check(`game /game/${slug} answers 200`, g.status === 200, `status ${g.status}`);
   }
 
   section("daily claim");
