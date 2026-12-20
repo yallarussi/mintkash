@@ -1850,6 +1850,16 @@ function offersWallPage(stats, lang = "ar") {
   </div>`, "", lang);
 }
 
+// Closed test: the public wall stays dark, and named accounts get through. No open window.
+const TR_TEST_EMAILS = ["paselabdallah4@gmail.com"];
+function wallAllowed(env, user) {
+  if (env.SURVEY_WALL_OPEN === "1") return true;
+  if (!user) return false;
+  const list = TR_TEST_EMAILS.concat(String(env.TR_TEST_USERS || "").split(","))
+    .map((x) => String(x).trim().toLowerCase()).filter(Boolean);
+  return list.includes(String(user.email || "").toLowerCase()) || list.includes(String(user.id));
+}
+
 async function wallPage(env, userId, lang = "ar") {
   const transactionId = crypto.randomUUID();
   await env.DB.prepare("INSERT INTO tr_sessions(transaction_id,user_id,created_at) VALUES(?,?,?)")
@@ -1994,6 +2004,7 @@ async function handleTrPostback(env, request, url) {
   const session = await env.DB.prepare("SELECT * FROM tr_sessions WHERE transaction_id=?").bind(transactionId).first();
   if (!session) return json({ ok: true, status: "unknown_transaction" });
 
+  try { console.log("tr_credit " + JSON.stringify({ uid: session.user_id, tx: transactionId, reward })); } catch (_) {}
   const result = await creditSurvey(env, session.user_id, "theoremreach", transactionId, reward);
   if (result.credited) {
     await env.DB.prepare("UPDATE tr_sessions SET credited_at=? WHERE transaction_id=?").bind(nowIso(), transactionId).run();
@@ -2218,11 +2229,13 @@ async function handle(request, env, ctx) {
     const userId = await readSession(env, request);
     if (!userId) return new Response(null, { status: 303, headers: { Location: "/signup" } });
     await ensureSchema(env.DB);
+    const wallUser = await env.DB.prepare("SELECT id,email FROM users WHERE id=?").bind(userId).first();
+    const allowed = wallAllowed(env, wallUser);
     if (path === "/offers/wall") {
-      if (env.SURVEY_WALL_OPEN !== "1") return new Response(null, { status: 303, headers: { Location: "/offers" } });
+      if (!allowed) return new Response(null, { status: 303, headers: { Location: "/offers" } });
       return await wallPage(env, userId, lang);   // returns a full Response of its own
     }
-    return html(offersWallPage(await userStats(env, userId), lang));
+    return html(offersWallPage(Object.assign({}, await userStats(env, userId), { wallOpen: allowed }), lang));
   }
 
   if (path === "/proofs") {
