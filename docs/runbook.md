@@ -17,6 +17,15 @@ The production values are 6 per account and 12 per network per hour. The low num
 preview configuration, so a full gate run never exhausts the limits the functional suite needs. Set
 `CAPS_D1_ID` (the `mintkash-caps` database id) or the gate skips this step and says so.
 
+## Changing a staging environment
+
+`GET /pages/projects/<name>` returns every secret as an empty string, because Cloudflare never gives
+secret values back. Patching that object straight back writes the empty strings and wipes the secrets:
+sign-in then answers 500 with an HMAC key-length error. It happened on 2026-12-20 and the gate caught it
+on staging before production was touched. So build the `deployment_configs` you send from the values you
+hold (the staging secrets are in the vault), never from a config you just read, and redeploy afterwards,
+because a deployment runs with the values that were in place when it was deployed.
+
 ## What runs where
 
 | Thing | Where | What it is |

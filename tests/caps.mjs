@@ -60,6 +60,11 @@ async function signup(email, phone, { query = "", headers = {} } = {}) {
   return { status: res.status, text };
 }
 
+// The caps are counted from rows in this database, so a second run inside the same hour would start
+// with the network budget already spent. The database exists only for these checks, so empty it first.
+await d1("DELETE FROM email_codes");
+await d1("DELETE FROM users");
+
 console.log(`MintKash login-code caps against ${BASE} (account ${PER_ACCOUNT}/hour, network ${PER_IP}/hour)\n`);
 
 // 1. The network cap: each new signup sends one code from this network.
