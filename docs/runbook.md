@@ -5,21 +5,12 @@ something broke, jump to [Alerts](#alerts) or [Rollback](#rollback).
 
 ## Money leaves the balance when it is paid, not when it is requested
 
-A payout is "open" from the moment the user asks until a human pays it or it fails, and `available` is
-`total - open`. That means a requested payout stops being spendable immediately, and a **paid** payout
-writes one ledger row: `delta = -amount`, `kind = 'withdraw'`, `ref = 'wd:<withdrawal id>'`, in the same
-batch as the status change. The ref is keyed on the withdrawal id rather than the human-typed reference,
-and a partial unique index on `ledger.ref where kind='withdraw'` makes it idempotent, so a double click in
-`/admin` cannot debit twice.
-
-This was missing until 2026-12-20. Without it a user who was paid saw the full balance come back and could
-request the same money again every 24 hours until the monthly cap, the ledger could not explain a payout,
-`outstandingPiasters` overstated the liability by everything ever paid, and a reversal after a payout
-clawed back from money that had already left. If you ever see a `paid` withdrawal with no matching
-`withdraw` ledger row, that is the bug coming back.
-
-The gate needs `STAGING_ADMIN_TOKEN` to prove this: it marks a payout paid the way a human does, checks
-that total and available both fall by the amount, clicks a second time and checks nothing moves.
+A requested payout stops being spendable immediately (`available = total - open`), and a **paid** payout
+writes exactly one ledger row: `delta = -amount`, `kind = 'withdraw'`, `ref = 'wd:<withdrawal id>'`, in
+the same batch as the status change. Without that row a paid user sees their whole balance come back and
+can request the same money again the next day. This was a real defect until 2026-12-20. The full picture,
+including what a payout row looks like at every stage and the query that checks it, is in
+[Payouts, end to end](#payouts-end-to-end).
 
 ## The gate also checks the login-code caps
 
@@ -108,11 +99,9 @@ as JSON, including the last 7 reconciliations.
 ### Why the signup refusals are counted separately
 
 A 429 on the signup form is the caps working, so it is not an error and it does not appear in the 4xx
-count. The app writes a `code_refused` event at each of the two cap returns in `_worker.js`, with the
-reason (`account_cap` or `ip_cap`), the network and the count that tripped it. `runWatch()` counts those
-over the last hour and says one line when the total reaches 25. The threshold is set so that a person who
-mistypes their number twice never reaches it: their own account cap is 6 an hour and the 60-second rule
-catches the rest. A script reaches 25 in under a minute.
+count. The app writes a `code_refused` event at each cap return, and `runWatch()` says one line when 25
+of them land in an hour. What the line means and what to do about it is in
+[When the caps fire at scale](#when-the-caps-fire-at-scale-code_refused).
 
 ### Banned stops earning. Flagged does not.
 
@@ -123,11 +112,33 @@ visible in the alerts digest for a human to look at. Do not "fix" this by blocki
 cutting off someone's income because a survey panel reversed a completion would be worse than the abuse
 it is meant to prevent.
 
-## Signing in, and getting back in
+## Sign-up, sign-in, and the caps
 
-One rule holds the whole thing up: **the login code always goes to the email on the account, never to
-an email the caller typed.** Possession of that address is the proof of identity; nothing in the request
-can redirect where the proof is sent.
+Read this before touching anything in the signup path. It is the only place a stranger can create
+something on the platform, so it is where the caps live and where they matter.
+
+### Opening and closing the door
+
+Sign-up is **open to everyone by default**. The code checks `SIGNUP_CLOSED` and nothing else:
+
+- `SIGNUP_CLOSED` unset, or anything other than `"1"` → open. Any address can sign up.
+- `SIGNUP_CLOSED="1"` → closed to the public. Only the addresses in `SIGNUP_ALLOWLIST` (comma separated,
+  Basel's address by default) get through, so accounts can still be made while the door is shut.
+
+To close it: set `SIGNUP_CLOSED=1` as a variable on the Pages project and redeploy (a Pages deployment
+runs with the values that were in place when it was deployed). To open it: remove the variable or set it
+to `0`, and redeploy. The signup page shows a "testers only" note to everyone while it is closed, and the
+gate fails if that note is visible, so a closed door cannot ship silently.
+
+`SIGNUP_OPEN` is **retired**. It was the old flag, it is ignored by the code, and the `0` still sitting in
+the production project does nothing. Do not bring it back: a door that closes because someone forgot to
+set a variable is a door nobody can trust.
+
+### The rule that holds the whole thing up
+
+**The login code always goes to the email on the account, never to an email the caller typed.**
+Possession of that address is the proof of identity, and nothing in the request can redirect where the
+proof is sent.
 
 What `/signup` does with the email and phone it is given:
 
@@ -139,27 +150,176 @@ What `/signup` does with the email and phone it is given:
 | email on no account, phone on account A | code to A's email, and a page naming it **masked** (`a***@example.com`) with no form. They recognise it, retype it, and the same code works |
 | neither on an account | a new account |
 
-Rate limits on code sends: one per account per 60 seconds, then 6 per account per hour and 12 per
-network per hour (`CODE_PER_ACCOUNT_HOUR`, `CODE_PER_IP_HOUR`; staging raises both). The flow can be
-used to learn whether an address or number is registered — that is accepted — but not ten thousand
-times an hour.
+The masked page exists so a mistyped phone is not a dead end, without ever printing an address the
+caller did not already type. That is deliberate; do not "fix" it into showing the address.
 
-**Sign-up is open to everyone, by default, from 2026-12-20.** Closing it is an explicit act: set
-`SIGNUP_CLOSED=1` and only the allowlist (`SIGNUP_ALLOWLIST`, Basel's address by default) gets through,
-so accounts can still be made while the door is shut. The old `SIGNUP_OPEN` flag is retired and the code
-ignores it: a door that closes because someone forgot a variable is worse than one that stays open.
-A value left behind in the Pages project is inert.
+### Every cap, what it counts, and where it lives
 
-What stands between a bot and a lot of free points, in order, with the production values:
+| Cap | Value in production | Where it lives | What happens when it is hit |
+| --- | --- | --- | --- |
+| Human check | enforced | `TURNSTILE_ENFORCE=1` plus `TURNSTILE_SECRET` and `TURNSTILE_SITE_KEY` on the Pages project | A POST without a valid Turnstile token is refused before anything else runs |
+| Seconds between code sends to one account | 60 | hard-coded in the signup handler in `_worker.js` | The same verify page is returned and no new code is sent, so it looks like nothing happened |
+| Code sends per account | 6 an hour | `CODE_PER_ACCOUNT_HOUR`, default 6 in the code | 429 "Too many codes for this account in the last hour" |
+| Code sends per network | 12 an hour | `CODE_PER_IP_HOUR`, default 12 in the code | 429 "Too many requests from this network" |
+| Accounts per device | 2 | `SIGNUP_DEVICE_CAP`, default 2 | 429 "This device already has two accounts". The device is a server-set HttpOnly cookie, not a form field, so it cannot be forged from a script |
+| Accounts per network | 5 in 24 hours | `SIGNUP_IP_CAP`, default 5 | 429 "The sign-up limit for this network is reached for today" |
+| Codes per verify attempt | 5 wrong tries burn the code | hard-coded in the verify handler | The code is marked used and a fresh one is needed |
 
-| Guard | Production | What it does |
+Every one of these refusals writes a `code_refused` or `http_error` row, so the counters below are the
+truth about what is being turned away. If a real person is caught by a cap, the fix is to raise that one
+number for the whole platform, not to remove the cap; the caps are the only thing standing between a bot
+and a lot of free points.
+
+Staging runs the same code with the caps raised (`SIGNUP_IP_CAP=500`, `CODE_PER_IP_HOUR=200`,
+`CODE_PER_ACCOUNT_HOUR=50`) because the test suite creates many accounts from one address. The caps
+themselves are exercised separately on a preview build with its own empty database at 2 and 3, which is
+the "login-code caps" step in the gate.
+
+### When the caps fire at scale: `code_refused`
+
+Every refusal writes an event named `code_refused` with `reason` (`account_cap` or `ip_cap`), the
+network and the count that tripped it. The watcher counts those over the last hour and, at 25, sends one
+line: how many, split by reason, and from how many distinct networks. It is capped at one email an hour.
+
+A 429 on signup is the system working, so it does not appear in the 4xx error count and is not an
+outage. What the line tells you is which of two things is happening:
+
+- **One or two networks.** A script hitting the form. Leave the caps alone. Check whether the accounts it
+  managed to create are verified; the signup-side caps stop the rest.
+- **Many networks, many refusals.** Either a distributed attempt or real people being turned away by
+  caps that are too tight for the traffic. Look at whether the refusals are `account_cap` (people
+  re-requesting codes) or `ip_cap` (whole networks blocked, which is what a shared mobile carrier looks
+  like). `account_cap` at volume is usually real users on a bad connection.
+
+To look without waiting for an email: `GET /status` on the ops worker (header `X-Ops-Token`) returns
+`checks.codeRefused` with the same numbers, and the database has the rows
+(`SELECT meta, created_at FROM events WHERE name='code_refused' ORDER BY id DESC`).
+
+### Watching it from the database
+
+```sql
+-- who signed up, and did they finish
+SELECT id, email, email_verified, country, asn, signup_ip, created_at
+FROM users ORDER BY id DESC LIMIT 50;
+
+-- what is being refused, and why
+SELECT meta, created_at FROM events WHERE name='code_refused' ORDER BY id DESC LIMIT 50;
+
+-- signups per hour today
+SELECT substr(created_at,1,13) AS hour, COUNT(*) FROM users
+WHERE created_at >= '2026-12-20T00:00:00Z' GROUP BY hour ORDER BY hour;
+```
+
+An account that never verifies is a person who gave up or a script that could not read the inbox. Many
+unverified accounts from one ASN is the shape of automation; a few from different networks is people.
+
+## Payouts, end to end
+
+This is the only path where a user's money leaves the platform, and the only one where a mistake costs
+cash rather than points. Read the whole section before changing anything in it.
+
+### The money model
+
+Every amount in the database is in **piasters** (100 piasters = 1 EGP). Users see points. The rate is one
+constant, `PIASTERS_PER_POINT = 3`, so 1000 points = 30 EGP. Points are converted when they are credited:
+the ledger, the balance and the withdrawal record are all in piasters, and the withdrawal form takes an
+EGP amount and compares it against a piaster balance.
+
+The rules, with the numbers production runs:
+
+| Rule | Value | Where |
 | --- | --- | --- |
-| Cloudflare Turnstile | `TURNSTILE_ENFORCE=1` with a real secret | Every signup needs a human-check token; a scripted POST without one is refused |
-| Code sends per account | 6 an hour, 60 seconds between sends | One address cannot be probed at scale |
-| Code sends per network | 12 an hour | One machine cannot register accounts in bulk |
-| Accounts per device | 2, cookie-based | The same phone browser cannot farm accounts |
-| Accounts per network | 5 in 24 hours | The same connection cannot create a farm |
-| `code_refused` burst alert | 25 refusals an hour | Emails once an hour when the caps fire at a rate a person cannot reach |
+| First payout minimum | 50 EGP (5000 piasters) | `MIN_FIRST_WITHDRAW` |
+| Every payout after that | 100 EGP (10000 piasters) | `MIN_NEXT_WITHDRAW` |
+| How often | one per 24 hours (Cairo day) | hard-coded in the withdrawal handler |
+| Monthly ceiling | 4,000 EGP in 30 days | `MONTHLY_CAP_PIASTERS` |
+| One wallet address | one account, forever | a uniqueness check against every other withdrawal |
+| Available balance | `total - open` | `userStats()` / `balanceData()` |
+
+A payout is **open** from the moment the user asks until a human pays it or it fails. Open means
+`requested`, `pending` or `approved`: one definition, `OPEN_WITHDRAWAL_STATUSES`, used for the pending
+amount, for available, and for the monthly cap window. Do not write that list anywhere else.
+
+### What the user sees
+
+`POST /api/withdraw` with `amount` (EGP as a decimal), `method` (`instapay` or `vodafone`), `wallet` and
+`full_name`. It answers a 303 to `/withdraw?ok=1` on success, or `/withdraw?err=<message>` with the
+reason. The checks run in this order, and the order matters when you are reading a refusal:
+
+1. payouts open (`PAYOUTS_OPEN=1`), account not banned
+2. the minimum for this user (50 EGP first, 100 EGP after)
+3. the amount against the available balance
+4. the monthly ceiling
+5. the full name and the wallet format
+6. one payout per 24 hours
+7. this wallet is not already on another account
+
+A refusal is always the first rule that failed, so "above your available balance" means the daily rule
+was never reached. That distinction is what makes a test meaningful: at a 52 EGP balance a second
+request is refused by the minimum, not by the day, and it looks the same in a test result.
+
+Read the account back with `GET /api/v1/balance` (`available`, `pending`, `paid`, `total`, in piasters)
+and `GET /api/v1/withdrawals` (`payoutsOpen`, `min`, `monthlyCap`, `requests[]`, `pending`).
+
+### What a human does, and exactly what it writes
+
+Payouts are decided by hand in `/admin` (`ADMIN_TOKEN`), where each request shows the user's email, phone
+and amount. Two actions:
+
+- **approve** with a transfer reference. Writes `status='paid'`, `decided_at`, `paid_ref` on the
+  withdrawal **and**, in the same database batch, one ledger row: `delta = -amount`, `kind = 'withdraw'`,
+  `ref = 'wd:<withdrawal id>'`. The reference is keyed on the withdrawal id rather than the typed
+  reference, so correcting a reference cannot duplicate the debit, and a partial unique index
+  (`ledger_withdraw_once`, on `ledger.ref` where `kind='withdraw'`) makes it idempotent: a second click
+  changes no status and adds no row.
+- **fail** with a reason. Writes `status='failed'`, `decided_at`, `fail_reason`. Nothing leaves the
+  ledger, because nothing was paid; the balance was never reduced by the request, only held.
+
+The row through its life, for a 50 EGP payout from a 102 EGP balance:
+
+| Moment | withdrawal.status | ledger | balance page |
+| --- | --- | --- | --- |
+| before asking | — | `+10200 survey` | available 102.00, pending 0, total 102.00 |
+| asked | `requested` | unchanged | available 52.00, pending 50.00, total 102.00 |
+| paid | `paid` + `paid_ref` | `+10200 survey`, `-5000 withdraw wd:<id>` | available 52.00, pending 0.00, paid 50.00, total 52.00 |
+| failed | `failed` + `fail_reason` | unchanged | available 102.00, pending 0.00, total 102.00 |
+
+**If a paid payout does not have its `withdraw` ledger row, stop and fix it before anything else.** That
+was a real defect until 2026-12-20: the status changed, the ledger did not, and because available is
+`total - open` the money came straight back, so a user who was paid could request the same money again
+every 24 hours until the monthly cap. The same missing row also makes `outstandingPiasters` overstate the
+liability by everything ever paid, and makes a reversal claw back from money that has already left.
+
+To check a specific payout:
+
+```sql
+SELECT w.id, w.amount, w.status, w.paid_ref, w.decided_at,
+       (SELECT COUNT(*) FROM ledger WHERE kind='withdraw' AND ref='wd:'||w.id) AS withdraw_rows
+FROM withdrawals w ORDER BY w.id DESC LIMIT 20;
+```
+
+`withdraw_rows` must be 1 for every `paid` row and 0 for everything else.
+
+### When a completion is reversed after the payout
+
+TheoremReach can reverse a survey weeks later. The clawback takes `min(the reversed amount, what is left
+in the ledger)`, never below zero, records the shortfall in `reversals`, and sets the account
+`status='flagged'`. Flagged accounts **keep earning and can still ask for a payout**: a reversal on
+someone who may be entirely innocent must not cut off their income. The shortfall shows in the alerts
+digest for a human to look at. Banned, which only a TheoremReach ban event sets, is the one that stops
+earning.
+
+### The numbers a payout leaves behind
+
+- `surveys` — the credited completion, one row per provider transaction
+- `ledger` — every movement, including the `withdraw` row when a payout is paid
+- `withdrawals` — the request and its fate
+- `reversals` — any clawback, with `amount`, `clawed` and `shortfall`
+- `events` — `withdraw_request`, `withdraw_paid`, `reversal_clawed`
+
+The daily reconciliation compares credited completions against TheoremReach, and the watcher alerts on
+payouts stuck over 24 hours, failed payouts, reversals that could not be taken in full, and credits that
+could not be attached to anyone.
 
 ## Deploying
 
