@@ -1003,9 +1003,9 @@ async function handleGameFinish(env, request, userId) {
 }
 
 // سكربت مشترك بيتحقن في كل لعبة: تسجيل النتيجة + الإعلان البيني
-function gameBoot(env, token, slug) {
+function gameBoot(env, token, slug, lang) {
   const cfg = gameCfg(slug);
-  const payload = { token, game: slug, adKey: env.ADSTERRA_BANNER_KEY || null, to: "/game/" + slug, claimAfter: cfg.claimAfter || 0, perRound: GAME_POINTS_PER_ROUND };
+  const payload = { token, game: slug, lang: lang === "en" ? "en" : "ar", adKey: env.ADSTERRA_BANNER_KEY || null, to: "/game/" + slug, claimAfter: cfg.claimAfter || 0, perRound: GAME_POINTS_PER_ROUND };
   return "<script>window.MK_GAME=" + JSON.stringify(payload) + ";</script>\n" + GAME_BOOT_JS + "\n";
 }
 
@@ -2183,7 +2183,7 @@ async function handle(request, env, ctx) {
     const res = await env.ASSETS.fetch(new Request(assetUrl.toString(), { headers: { accept: "text/html" } }));
     if (!res.ok) return new Response("اللعبة مش متاحة دلوقتي", { status: 500, headers: { "content-type": "text/plain; charset=utf-8" } });
     let body = await res.text();
-    const boot = gameBoot(env, token, slug);
+    const boot = gameBoot(env, token, slug, lang);
     body = body.indexOf("</head>") >= 0 ? body.replace("</head>", boot + "</head>") : boot + body;
     return new Response(body, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" } });
   }

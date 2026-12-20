@@ -2,6 +2,185 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+
+
+
+<script id="mk-l10n">
+/* ------------------------------------------------------------------
+   MintKash localisation layer.
+   One file, two languages. The dictionary below is the only place Arabic
+   lives; every English string stays in the markup and in the game code.
+   Language comes from window.MK_GAME.lang (set by the worker), or ?lang=
+   when the file is opened directly. Arabic sets lang/dir on <html>.
+   ------------------------------------------------------------------ */
+(function(){
+  var D = {
+    "Full Tray": "صينية كاملة",
+    "One finger · five plates · no spills": "صباع واحد · خمس أطباق · من غير ما تقع",
+    "FULL": "صينية",
+    "TRAY": "كاملة",
+    "The kitchen keeps loading your tray. Hold it level, walk it out, don't drop the order.": "المطبخ مش بيسيبك. خلّي الصينية مظبوطة، اطلع بيها، وما تقعش الأوردر.",
+    "Drag left or right": "اسحب يمين أو شمال",
+    "to tilt the tray": "عشان تميّل الصينية",
+    "Hold it level": "خلّيها مظبوطة",
+    "to serve each plate": "عشان تقدّم كل طبق",
+    "Three drops": "تلات طحات",
+    "and the shift is over": "والوردية تخلص",
+    "PLAY": "العب",
+    "BEST": "أفضل",
+    "TARGET": "الهدف",
+    "Sound on for the good clinks.": "شغّل الصوت تسمع رنة الأطباق.",
+    "Plates carried": "أطباق اتقدمت",
+    "STREAK": "ستريك",
+    "Sound": "الصوت",
+    "Pause": "وقف مؤقت",
+    "Shift over": "الوردية خلصت",
+    "New best": "أحسن نتيجة",
+    "plate carried": "طبق واحد اتقدم",
+    "plates carried": "أطباق اتقدمت",
+    "PLAY AGAIN": "العب تاني",
+    "SHARE": "شارك",
+    "CHALLENGE": "تحدي",
+    "New best. The kitchen noticed.": "أحسن نتيجة. المطبخ لاحظ.",
+    "Paused": "موقوف",
+    "Sound is off on CrazyGames": "الصوت مقفول",
+    "LOADING...": "بيحمّل...",
+    "Challenge link copied": "لينك التحدي اتنسخ",
+    "Copy failed": "النسخ فشل",
+    "Copied to clipboard": "اتنسخ",
+    "Touch and drag": "المس واسحب",
+    "Keep the tray level": "خلّي الصينية مظبوطة",
+    "Hold to serve each plate": "استنى شوية تقدّم كل طبق"
+  };
+  var R = [
+    [new RegExp("^You beat the (\\d+)-plate challenge$"), "كسبت تحدي $1 طبق"],
+    [new RegExp("^Challenge target: (\\d+) plates$"), "هدف التحدي: $1 طبق"],
+    [new RegExp("^Best so far: (\\d+) plates\\.$"), "أحسن نتيجة لحد دلوقتي: $1 طبق."],
+    [new RegExp("^A friend carried (\\d+) plates\\. Same plates, same order\\.$"), "صاحبك قدّم $1 طبق. نفس الأطباق، نفس الترتيب."]
+  ];
+  var C = {};
+  var _lang = null;
+  function lang(){
+    if (_lang) return _lang;
+    var m = (location.search || '').match(/[?&]lang=(ar|en)/);
+    if (m) { _lang = m[1]; return _lang; }
+    var g = window.MK_GAME || {};
+    _lang = (g.lang === 'en') ? 'en' : 'ar';
+    return _lang;
+  }
+  function tr(s){
+    if (typeof s !== 'string') return s;
+    if (lang() !== 'ar') return s;
+    if (C.hasOwnProperty(s)) return C[s];
+    var t = s.trim(), out = s;
+    if (!t) { C[s] = s; return s; }
+    if (Object.prototype.hasOwnProperty.call(D, t)) out = s.replace(t, D[t]);
+    else {
+      for (var i = 0; i < R.length; i++) {
+        if (R[i][0].test(t)) { out = s.replace(t, t.replace(R[i][0], R[i][1])); break; }
+      }
+    }
+    C[s] = out;
+    return out;
+  }
+  window.MK_T = tr;
+  try {
+    var p = CanvasRenderingContext2D.prototype, f = p.fillText, g = p.strokeText;
+    p.fillText = function(t, x, y, w){ return f.call(this, tr(String(t)), x, y, w); };
+    p.strokeText = function(t, x, y, w){ return g.call(this, tr(String(t)), x, y, w); };
+  } catch (e) {}
+  function attrs(el){
+    var A = ['placeholder', 'title', 'aria-label', 'alt'];
+    for (var i = 0; i < A.length; i++) {
+      var v = el.getAttribute && el.getAttribute(A[i]);
+      if (!v) continue;
+      var t = tr(v);
+      if (t !== v) el.setAttribute(A[i], t);
+    }
+  }
+  function walk(root){
+    if (!root) return;
+    if (root.nodeType === 3) { var v = tr(root.nodeValue); if (v !== root.nodeValue) root.nodeValue = v; return; }
+    if (root.nodeType !== 1) return;
+    var w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, null), n, hits = [];
+    while ((n = w.nextNode())) { var t = tr(n.nodeValue); if (t !== n.nodeValue) hits.push([n, t]); }
+    for (var i = 0; i < hits.length; i++) hits[i][0].nodeValue = hits[i][1];
+    attrs(root);
+    if (root.querySelectorAll) {
+      var els = root.querySelectorAll('[placeholder],[title],[aria-label],[alt]');
+      for (var j = 0; j < els.length; j++) attrs(els[j]);
+    }
+  }
+  function boot(){
+    if (lang() !== 'ar') return;
+    document.documentElement.lang = 'ar';
+    document.documentElement.dir = 'rtl';
+    document.title = tr(document.title);
+    walk(document.body);
+    var mo = new MutationObserver(function(ms){
+      for (var i = 0; i < ms.length; i++) {
+        var m = ms[i];
+        if (m.type === 'characterData') { var v = tr(m.target.nodeValue); if (v !== m.target.nodeValue) m.target.nodeValue = v; }
+        else { for (var k = 0; k < m.addedNodes.length; k++) walk(m.addedNodes[k]); }
+      }
+    });
+    mo.observe(document.body, { subtree: true, childList: true, characterData: true });
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
+  else boot();
+})();
+</script>
+
+<style id="mk-l10n-css">
+html[dir="rtl"] body,html[dir="rtl"] button,html[dir="rtl"] input,html[dir="rtl"] .btn{
+  font-family:'Cairo','Noto Sans Arabic','Noto Sans Arabic UI',system-ui,-apple-system,'Segoe UI',sans-serif}
+html[dir="rtl"] *{letter-spacing:normal !important}
+</style>
+
+<style id="mk-l10n-extra">
+
+html[dir="rtl"] h1{line-height:1.28;padding-bottom:.06em}
+html[dir="rtl"] #hud{direction:rtl}
+html[dir="rtl"] .eyebrow{direction:rtl}
+
+</style>
+<style id="mk-l10n-css">
+html[dir="rtl"] body,html[dir="rtl"] button,html[dir="rtl"] input,html[dir="rtl"] .btn{
+  font-family:'Cairo','Noto Sans Arabic','Noto Sans Arabic UI',system-ui,-apple-system,'Segoe UI',sans-serif}
+html[dir="rtl"] *{letter-spacing:normal !important}
+</style>
+
+<style id="mk-l10n-extra">
+
+html[dir="rtl"] h1{line-height:1.28;padding-bottom:.06em}
+html[dir="rtl"] #hud{direction:rtl}
+html[dir="rtl"] .eyebrow{direction:rtl}
+
+</style>
+<style id="mk-l10n-css">
+html[dir="rtl"] body,html[dir="rtl"] button,html[dir="rtl"] input,html[dir="rtl"] .btn{
+  font-family:'Cairo','Noto Sans Arabic','Noto Sans Arabic UI',system-ui,-apple-system,'Segoe UI',sans-serif}
+html[dir="rtl"] *{letter-spacing:normal !important}
+</style>
+
+<style id="mk-l10n-extra">
+
+html[dir="rtl"] #hud{direction:rtl}
+html[dir="rtl"] .eyebrow{direction:rtl}
+
+</style>
+<style id="mk-l10n-css">
+html[dir="rtl"] body,html[dir="rtl"] button,html[dir="rtl"] input,html[dir="rtl"] .btn{
+  font-family:'Cairo','Noto Sans Arabic','Noto Sans Arabic UI',system-ui,-apple-system,'Segoe UI',sans-serif}
+html[dir="rtl"] *{letter-spacing:normal !important}
+</style>
+
+<style id="mk-l10n-extra">
+
+html[dir="rtl"] #hud{direction:rtl}
+html[dir="rtl"] .eyebrow{direction:rtl}
+
+</style>
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
 <meta name="theme-color" content="#150a0b">
 <meta property="og:title" content="Full Tray">
