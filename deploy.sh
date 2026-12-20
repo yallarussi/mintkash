@@ -246,6 +246,14 @@ if [ -f .dev.vars ]; then
   exit 1
 fi
 
+# The marketing site promises money. A sentence that states a condition ("التسجيل مفتوح") is false
+# the moment a door closes, and it was false on every page for hours. This fails the deploy instead.
+say "site copy gate"
+if ! node scripts/site-check.mjs site; then
+  red "site copy states a condition that can change; nothing was deployed"
+  exit 1
+fi
+
 say "staging -> $STAGING_PROJECT"
 build_dist
 deploy_one "$STAGING_PROJECT" main
