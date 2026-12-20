@@ -1,0 +1,117 @@
+[
+ {
+  "label": "faq: nav",
+  "old": "<nav class=\"head-nav\" aria-label=\"التنقل\"><a href=\"/app/\">التطبيق</a><a href=\"/faq/\" aria-current=\"page\">الأسئلة</a>",
+  "new": "<nav class=\"head-nav\" aria-label=\"التنقل\"><a href=\"/app/\">التطبيق</a><a href=\"/guides/\">الأدلة</a><a href=\"/faq/\" aria-current=\"page\">الأسئلة</a>"
+ },
+ {
+  "label": "faq: what is it",
+  "old": "<p>منصة مكافآت مصرية في <b>نسخة تجريبية</b>. بتجاوب استبيانات قصيرة من شركات أبحاث، وبتلعب ألعاب بسيطة، والنقاط بتتجمع في حسابك. <b>السحب مش مفتوح</b>: مفيش تحويل فلوس دلوقتي، مفيش موعد افتتاح معلن، لكن شروط السحب (الحد الأدنى والعمولة والطريقة) معلنة من دلوقتي في صفحة الشروط.</p>",
+  "new": "<p>منصة مكافآت مصرية. بتجاوب استبيانات قصيرة من شركات أبحاث، وبتلعب ألعاب بسيطة، والنقاط بتتجمع في حسابك، وتقدر تسحبها على إنستاباي أو فودافون كاش. <b>التسجيل مفتوح والسحب مفتوح</b>. اللي لسه مش شغال هو <b>حائط الاستبيانات</b>، وده أكبر مصدر للنقاط.</p>"
+ },
+ {
+  "label": "faq: how do I earn",
+  "old": "<p>من حاجتين: استبيانات قصيرة، وألعاب. كل جولة لعبة بتديك نقطة واحدة، وبحد أقصى <span class=\"num\">3</span> جولات مدفوعة في اليوم. وفي حد أقصى <span class=\"num\">500</span> نقطة في اليوم للحساب الواحد.</p>",
+  "new": "<p>من أربع مصادر: جولة اللعبة (<b><span class=\"num\">5</span> نقاط</b>، وبحد أقصى <span class=\"num\">3</span> جولات مدفوعة في اليوم = <span class=\"num\">15</span> نقطة)، والمكافأة اليومية (من <span class=\"num\">0.10</span> لـ<span class=\"num\">0.40</span> جنيه)، والاستبيانات لما حائطها يفتح، والإحالة (<span class=\"num\">250</span> نقطة لك و<span class=\"num\">250</span> لصاحبك بعد أول استبيان ليه). في كمان سقف <span class=\"num\">500</span> نقطة في اليوم على مكافآت الألعاب لكل المستخدمين مع بعض، والتطبيق بيقولك لو وصلناه.</p>"
+ },
+ {
+  "label": "faq: when do points become money",
+  "old": "<p>لسه. التحويل بيتفعّل لما يبقى فيه إيراد إعلاني فعلي على المنصة. مش بنوعد بتاريخ، ومش بنحوّل نقاط لفلوس من غير إيراد حقيقي. اللي بتجمعه محفوظ في حسابك ومش بيتلمس.</p>",
+  "new": "<p>على طول: <b><span class=\"num\">1,000</span> نقطة = <span class=\"num\">30.00</span> جنيه</b>، يعني النقطة = <span class=\"num\">3</span> قروش. النقاط بتتحول لجنيهات لحظة ما تتضاف لرصيدك، وبتشوف الرصيد بالنقاط وبالجنيه مع بعض في حسابك. <a href=\"/guides/points/\">جدول التحويل كامل</a>.</p>"
+ },
+ {
+  "label": "faq: when can I withdraw",
+  "old": "<p>مش دلوقتي. السحب مقفول، ومفيش موعد افتتاح معلن. الشروط معلنة من دلوقتي: <b>أول سحب 50.00 جنيه</b> (1,667 نقطة)، وبعده <b>100.00 جنيه</b> كحد أدنى، من غير أي عمولة، على إنستاباي أو فودافون كاش، وسحب واحد كل 24 ساعة. الشروط دي هي اللي هتتطبق أول ما يفتح، وهنعلن الافتتاح هنا وفي حسابك قبلها.</p>",
+  "new": "<p>دلوقتي، من حسابك في التطبيق. <b>أول سحب 50.00 جنيه</b> (1,667 نقطة)، وبعده <b>100.00 جنيه</b> كحد أدنى، من غير أي عمولة، على إنستاباي أو فودافون كاش، سحبة واحدة كل 24 ساعة، وبحد أقصى <b>4,000.00 جنيه</b> في 30 يوم. <a href=\"/guides/withdraw/\">الخطوات بالترتيب هنا</a>.</p>"
+ },
+ {
+  "label": "faq: how do I receive",
+  "old": "<p>مفيش طريقة استلام معلنة دلوقتي، لأن السحب نفسه مقفول. أي طريقة هتتعلن هنا قبل ما السحب يفتح، مش قبل كده.</p>",
+  "new": "<p>على <b>إنستاباي</b> (عنوان زي name@instapay) أو <b>فودافون كاش</b> (رقم بيبدأ بـ01)، باسمك اللي على المحفظة. أول سحبة لكل حساب بتراجع يدويًا، والطلب بيظهر في حسابك بالحالة وبرقم العملية أول ما يتحول. مفيش PayPal ومفيش بطاقة بنكية.</p>"
+ },
+ {
+  "label": "faq: survey wall question",
+  "old": "    <div class=\"faq-item\">\n      <h2>إمتى النقاط بتبقى فلوس؟</h2>",
+  "new": "    <div class=\"faq-item\">\n      <h2>الاستبيانات شغالة دلوقتي؟</h2>\n      <p>لأ. <b>حائط الاستبيانات لسه مقفول</b>، ومفيش موعد معلن لفتحه. يعني دلوقتي اللي تقدر تجمعه من الألعاب والمكافأة اليومية بين <span class=\"num\">0.55</span> و<span class=\"num\">0.85</span> جنيه في اليوم. لما يفتح، سعر كل استبيان هيتكتب قبل ما تبدأ. <a href=\"/guides/how-much/\">الحساب كامل هنا</a>.</p>\n    </div>\n    <div class=\"faq-item\">\n      <h2>إمتى النقاط بتبقى فلوس؟</h2>"
+ },
+ {
+  "label": "faq: closing band copy",
+  "old": "<h2>لسه عندك سؤال؟</h2>\n      <p>سجّل رقمك وهنبلّغك أول ما التسجيل يفتح، أو ابعتلنا على الإيميل.</p>",
+  "new": "<h2>لسه عندك سؤال؟</h2>\n      <p>التسجيل مفتوح من دلوقتي، أو ابعتلنا على الإيميل.</p>"
+ },
+ {
+  "label": "faq: closing band button",
+  "old": "<a class=\"btn btn-primary\" href=\"/#join\">سجّل رقمك</a>",
+  "new": "<a class=\"btn btn-primary\" href=\"https://app.mintkash.com/signup\">سجّل من التطبيق</a>"
+ },
+ {
+  "label": "faq: footer line",
+  "old": "<p class=\"small\" style=\"margin-block-start:var(--sp-4)\">MintKash نسخة تجريبية · السحب مش مفتوح · شروط السحب معلنة قبل الافتتاح</p>",
+  "new": "<p class=\"small\" style=\"margin-block-start:var(--sp-4)\">MintKash · التسجيل مفتوح · السحب مفتوح من 50.00 جنيه · الشروط منشورة</p>"
+ },
+ {
+  "label": "terms: nav",
+  "old": "<nav class=\"head-nav\" aria-label=\"التنقل\"><a href=\"/app/\">التطبيق</a>",
+  "new": "<nav class=\"head-nav\" aria-label=\"التنقل\"><a href=\"/app/\">التطبيق</a><a href=\"/guides/\">الأدلة</a>"
+ },
+ {
+  "label": "terms: key callout",
+  "old": "<div class=\"callout\"><b>أهم حاجة:</b> السحب مش مفتوح دلوقتي، ومفيش موعد معلن. قبل ما يفتح بتجمع نقاطك وتشوفها في حسابك. إحنا مش بنطلب منك أي فلوس في أي خطوة، ومفيش أي رسوم على التسجيل.</div>",
+  "new": "<div class=\"callout\"><b>أهم حاجة:</b> التسجيل والسحب مفتوحين. النقطة = 3 قروش، و1,000 نقطة = 30.00 جنيه. أول سحب من 50.00 جنيه، وبعده من 100.00 جنيه. إحنا مش بنطلب منك أي فلوس في أي خطوة، ومفيش أي رسوم على التسجيل.</div>"
+ },
+ {
+  "label": "terms: monthly cap",
+  "old": "<li>سقف السحب الشهري: هيتعلن مع شروط السحب.</li>",
+  "new": "<li>سقف السحب: <b>4,000.00 جنيه</b> في أي 30 يوم متحركة.</li>"
+ },
+ {
+  "label": "terms: methods",
+  "old": "<li>طرق السحب: مش معلنة دلوقتي، لأن السحب نفسه مقفول.</li>",
+  "new": "<li>طرق السحب: <b>إنستاباي</b> أو <b>فودافون كاش</b>، باسم صاحب الحساب.</li>"
+ },
+ {
+  "label": "terms: payout opening paragraph",
+  "old": "<p>السحب بيفتح لما يبقى فيه إيراد حقيقي على المنصة. مفيش تاريخ متفق عليه، ولما يبقى فيه تاريخ هنعلنه هنا وفي الحساب.</p>",
+  "new": "<p>السحب بيتنفذ من التطبيق. لو احتجنا نقفله لأي سبب، بنعلنه هنا وفي الحساب قبلها، والنقاط اللي في حسابك بتفضل لك.</p>"
+ },
+ {
+  "label": "terms: manual review paragraph",
+  "old": "<p>أول طلب سحب لكل حساب بيتراجع يدويًا للتأكد إن النشاط حقيقي. بعد كده الطلبات بتتنفذ في المدة اللي هتتعلن مع شروط السحب.</p>",
+  "new": "<p>أول طلب سحب لكل حساب بيتراجع يدويًا للتأكد إن النشاط حقيقي، وبعد كده الطلبات بتتعامل أسرع. الطلب بيظهر في حسابك بالحالة (مطلوب، اتوافق عليه، اتدفع، مرفوض)، ورقم العملية بيتكتب أول ما التحويل يتم.</p>"
+ },
+ {
+  "label": "terms: withdrawal gates",
+  "old": "<li>لازم الحساب يكون أقدم من <span class=\"num\">7</span> أيام وفيه <span class=\"num\">3</span> استبيانات مكتملة على الأقل قبل أول سحب.</li>\n      <li>طلب واحد بس في نفس الوقت لكل حساب.</li>",
+  "new": "<li>سحبة واحدة كل 24 ساعة لكل حساب.</li>\n      <li>كل رقم محفظة بيتسجل على حساب واحد بس، والاسم في الطلب لازم يطابق اسم صاحب المحفظة.</li>"
+ },
+ {
+  "label": "terms: footer line",
+  "old": "<p class=\"small\" style=\"margin-block-start:var(--sp-4)\">MintKash نسخة تجريبية · السحب مش مفتوح · شروط السحب معلنة قبل الافتتاح</p>",
+  "new": "<p class=\"small\" style=\"margin-block-start:var(--sp-4)\">MintKash · التسجيل مفتوح · السحب مفتوح من 50.00 جنيه · الشروط منشورة</p>"
+ },
+ {
+  "label": "privacy: nav",
+  "old": "<nav class=\"head-nav\" aria-label=\"التنقل\"><a href=\"/app/\">التطبيق</a>",
+  "new": "<nav class=\"head-nav\" aria-label=\"التنقل\"><a href=\"/app/\">التطبيق</a><a href=\"/guides/\">الأدلة</a>"
+ },
+ {
+  "label": "privacy: footer line",
+  "old": "<p class=\"small\" style=\"margin-block-start:var(--sp-4)\">MintKash نسخة تجريبية · السحب مش مفتوح · شروط السحب معلنة قبل الافتتاح</p>",
+  "new": "<p class=\"small\" style=\"margin-block-start:var(--sp-4)\">MintKash · التسجيل مفتوح · السحب مفتوح من 50.00 جنيه · الشروط منشورة</p>"
+ },
+ {
+  "label": "contact: nav",
+  "old": "<nav class=\"head-nav\" aria-label=\"التنقل\"><a href=\"/app/\">التطبيق</a>",
+  "new": "<nav class=\"head-nav\" aria-label=\"التنقل\"><a href=\"/app/\">التطبيق</a><a href=\"/guides/\">الأدلة</a>"
+ },
+ {
+  "label": "contact: footer line",
+  "old": "<p class=\"small\" style=\"margin-block-start:var(--sp-4)\">MintKash نسخة تجريبية · السحب مش مفتوح · شروط السحب معلنة قبل الافتتاح</p>",
+  "new": "<p class=\"small\" style=\"margin-block-start:var(--sp-4)\">MintKash · التسجيل مفتوح · السحب مفتوح من 50.00 جنيه · الشروط منشورة</p>"
+ },
+ {
+  "label": "sitemap: guides",
+  "old": "</urlset>",
+  "new": "  <url>\n    <loc>https://mintkash.com/guides/</loc>\n    <lastmod>2026-12-20</lastmod>\n    <changefreq>monthly</changefreq>\n    <priority>0.9</priority>\n  </url>\n  <url>\n    <loc>https://mintkash.com/guides/earn-online-egypt/</loc>\n    <lastmod>2026-12-20</lastmod>\n    <changefreq>monthly</changefreq>\n    <priority>0.8</priority>\n  </url>\n  <url>\n    <loc>https://mintkash.com/guides/how-much/</loc>\n    <lastmod>2026-12-20</lastmod>\n    <changefreq>monthly</changefreq>\n    <priority>0.8</priority>\n  </url>\n  <url>\n    <loc>https://mintkash.com/guides/points/</loc>\n    <lastmod>2026-12-20</lastmod>\n    <changefreq>monthly</changefreq>\n    <priority>0.8</priority>\n  </url>\n  <url>\n    <loc>https://mintkash.com/guides/withdraw/</loc>\n    <lastmod>2026-12-20</lastmod>\n    <changefreq>monthly</changefreq>\n    <priority>0.8</priority>\n  </url>\n  <url>\n    <loc>https://mintkash.com/guides/payout-time/</loc>\n    <lastmod>2026-12-20</lastmod>\n    <changefreq>monthly</changefreq>\n    <priority>0.8</priority>\n  </url>\n  <url>\n    <loc>https://mintkash.com/guides/is-it-safe/</loc>\n    <lastmod>2026-12-20</lastmod>\n    <changefreq>monthly</changefreq>\n    <priority>0.8</priority>\n  </url>\n  <url>\n    <loc>https://mintkash.com/guides/what-you-need/</loc>\n    <lastmod>2026-12-20</lastmod>\n    <changefreq>monthly</changefreq>\n    <priority>0.8</priority>\n  </url>\n</urlset>"
+ }
+]

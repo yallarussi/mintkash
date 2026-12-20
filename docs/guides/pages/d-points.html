@@ -1,0 +1,81 @@
+<!--slug:points-->
+<!--title:1000 نقطة بكام؟ سعر النقطة في مينت كاش-->
+<!--desc:1,000 نقطة = 30 جنيه، والنقطة الواحدة = 3 قروش. جدول تحويل كامل من النقاط للجنيه، وأول حد للسحب 1,667 نقطة، وسقف السحب الشهري.-->
+<!--h1:1000 نقطة بكام؟-->
+<h1>1000 نقطة بكام؟</h1>
+<p class="lede" style="margin-block-start:var(--sp-3)"><b>{{PTS}} نقطة = {{EGP_PER_PTS}} جنيه</b>، يعني النقطة الواحدة = {{PIASTERS}} قروش. 100 نقطة = 3 جنيه، و5,000 نقطة = 150 جنيه، و{{FIRST_PTS}} نقطة = {{FIRST_EGP}} جنيه وهو أول حد للسحب.</p>
+<p class="doc-meta">آخر تحديث: {{UPDATED}} · نفس السعر المكتوب في شاشة النقاط جوه التطبيق</p>
+
+<div class="doc-body" style="max-width:none">
+  <div class="card" style="padding:var(--sp-6)">
+    <div style="font-size:var(--fs-13);color:var(--text-muted);font-weight:600;margin-block-end:var(--sp-4)">سلّم التحويل — الطول بيتناسب مع عدد النقاط</div>
+    <div style="display:grid;gap:14px">
+      <div style="display:flex;align-items:center;gap:12px">
+        <span style="flex:none;width:92px;font-size:var(--fs-13);font-weight:600;color:var(--text-soft)">100 نقطة</span>
+        <span style="height:26px;border-radius:8px;background:var(--accent-soft);border:1px solid var(--accent-line);width:8%"></span>
+        <b style="font-size:var(--fs-14);color:var(--accent-deep)">3.00 جنيه</b>
+      </div>
+      <div style="display:flex;align-items:center;gap:12px">
+        <span style="flex:none;width:92px;font-size:var(--fs-13);font-weight:600;color:var(--text-soft)">1,000 نقطة</span>
+        <span style="height:26px;border-radius:8px;background:var(--accent-soft);border:1px solid var(--accent-line);width:34%"></span>
+        <b style="font-size:var(--fs-14);color:var(--accent-deep)">30.00 جنيه</b>
+      </div>
+      <div style="display:flex;align-items:center;gap:12px">
+        <span style="flex:none;width:92px;font-size:var(--fs-13);font-weight:600;color:var(--text-soft)">1,667 نقطة</span>
+        <span style="height:26px;border-radius:8px;background:var(--accent);width:56%"></span>
+        <b style="font-size:var(--fs-14);color:var(--accent-deep)">50.01 جنيه · أول سحب</b>
+      </div>
+      <div style="display:flex;align-items:center;gap:12px">
+        <span style="flex:none;width:92px;font-size:var(--fs-13);font-weight:600;color:var(--text-soft)">3,334 نقطة</span>
+        <span style="height:26px;border-radius:8px;background:var(--accent);width:100%"></span>
+        <b style="font-size:var(--fs-14);color:var(--accent-deep)">100.02 جنيه · الحد اللي بعده</b>
+      </div>
+    </div>
+  </div>
+
+  <div class="doc-body">
+    <h2>جدول التحويل كامل</h2>
+    <table>
+      <thead><tr><th>النقاط</th><th>بالجنيه</th></tr></thead>
+      <tbody>{{CONV_TABLE}}</tbody>
+    </table>
+    <p>الحساب بسيط: النقطة = {{PIASTERS}} قروش، فبتقسم عدد النقاط على 33.33 وتطلع بالجنيه. في التطبيق الأرقام بتظهر بالجنيه والنقاط مع بعض، فمش محتاج تحسب حاجة.</p>
+
+    <h2>التحويل بيحصل امتى؟</h2>
+    <p>لما النقاط تتضاف، مش لما تسحب. رصيدك في الحساب متخزّن بالقروش من أول لحظة، والسحب بيتكلم بالجنيه. معناها إن سعر النقطة ثابت ومش بيتغير لما تطلب السحب، ومفيش «سعر خاص» لحد.</p>
+
+    <h2>السقوف اللي بتحدد السحب</h2>
+    <table>
+      <thead><tr><th>القاعدة</th><th>بالنقاط</th><th>بالجنيه</th></tr></thead>
+      <tbody>
+        <tr><td>أول سحب، الحد الأدنى</td><td class="num">{{FIRST_PTS}}</td><td class="num">{{FIRST_EGP}}</td></tr>
+        <tr><td>كل سحب بعده، الحد الأدنى</td><td class="num">{{NEXT_PTS}}</td><td class="num">{{NEXT_EGP}}</td></tr>
+        <tr><td>أقصى سحب في 30 يوم</td><td class="num">{{CAP_PTS}}</td><td class="num">{{CAP_EGP}}</td></tr>
+        <tr><td>عمولة التحويل</td><td>—</td><td class="num">{{FEE}} (على حسابنا)</td></tr>
+      </tbody>
+    </table>
+    <p>سحبة واحدة كل 24 ساعة. الحد الأدنى بيتحسب على حسابك: أول سحبة {{FIRST_EGP}} جنيه، وكل اللي بعدها {{NEXT_EGP}} جنيه.</p>
+
+    <div class="callout">
+      <b>ليه {{PIASTERS}} قروش للنقطة؟</b> لأن ده السعر اللي بيخلّي {{PTS}} نقطة = {{EGP_PER_PTS}} جنيه بالظبط، وهو السعر المعلن في التطبيق وفي الشروط. مش سعر بيتغير من مستخدم للتاني، ومش بيتغير في الخفاء.
+    </div>
+  </div>
+</div>
+
+<div class="band" style="margin-block-start:var(--sp-12)">
+  <div>
+    <h2>عايز تشوف إزاي تحوّل النقاط لفلوس في إيدك؟</h2>
+    <p>الخطوات، والشروط، واللي بيوقف السحب.</p>
+  </div>
+  <div class="btn-row" style="margin:0">
+    <a class="btn btn-primary" href="/guides/withdraw/">ازاي تسحب</a>
+    <a class="btn btn-ghost" href="/guides/how-much/">بتكسب كام في اليوم</a>
+  </div>
+</div>
+
+<div class="doc-links">
+  <a href="/guides/">كل الأدلة</a>
+  <a href="/guides/how-much/">بتكسب كام في اليوم</a>
+  <a href="/guides/withdraw/">ازاي تسحب</a>
+  <a href="/terms/">الشروط</a>
+</div>

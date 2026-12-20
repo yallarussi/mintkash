@@ -1,0 +1,87 @@
+[
+ {
+  "label": "home: nav link",
+  "old": "<nav class=\"head-nav\" aria-label=\"التنقل\"><a href=\"/app/\">التطبيق</a><a href=\"/faq/\">الأسئلة</a>",
+  "new": "<nav class=\"head-nav\" aria-label=\"التنقل\"><a href=\"/app/\">التطبيق</a><a href=\"/guides/\">الأدلة</a><a href=\"/faq/\">الأسئلة</a>"
+ },
+ {
+  "label": "home: meta description",
+  "old": "MintKash منصة مكافآت مصرية: استبيانات قصيرة وألعاب بسيطة، ونقاط بتتجمع في حسابك. النسخة تجريبية — السحب مش مفتوح لسه، وشروطه معلنة قبل ما يفتح.",
+  "new": "MintKash منصة مكافآت مصرية: استبيانات قصيرة وألعاب بسيطة، والنقطة 3 قروش (1,000 نقطة = 30 جنيه). التسجيل مفتوح، والسحب من 50 جنيه على إنستاباي أو فودافون كاش، والأرقام كلها مكتوبة قبل ما تسجّل."
+ },
+ {
+  "label": "home: hero eyebrow",
+  "old": "<p class=\"eyebrow eyebrow-dark\"><span class=\"live\" aria-hidden=\"true\"></span> منصة مكافآت مصرية · نسخة تجريبية</p>",
+  "new": "<p class=\"eyebrow eyebrow-dark\"><span class=\"live\" aria-hidden=\"true\"></span> منصة مكافآت مصرية · التسجيل مفتوح</p>"
+ },
+ {
+  "label": "home: hero lede",
+  "old": "<p class=\"lede\">استبيانات قصيرة من شركات أبحاث، وألعاب بسيطة، ونقاط بتتجمع في حسابك وتشوفها في أي وقت. من غير فلوس ومن غير التزام.</p>",
+  "new": "<p class=\"lede\">استبيانات قصيرة من شركات أبحاث، وألعاب بسيطة، ونقاط بتتجمع في حسابك وتشوفها في أي وقت. التسجيل مفتوح، وحائط الاستبيانات لسه بيتجهز — والأرقام اللي تحت هي الحقيقة النهاردة.</p>"
+ },
+ {
+  "label": "home: waitlist card -> signup card",
+  "old": "<div class=\"join-card\" id=\"join\">\n        <h2>سجّل رقمك</h2>\n        <p class=\"join-sub\">هنبلّغك أول ما التسجيل يفتح في مصر. خطوة واحدة، ومن غير أي فلوس.</p>\n        <form class=\"join-form\" data-waitlist data-source=\"mintkash\" novalidate>\n          <div>\n            <label for=\"phone\">رقم الموبايل</label>\n            <div class=\"field\">\n              <span class=\"cc\" dir=\"ltr\">+20</span>\n              <span class=\"sep\" aria-hidden=\"true\"></span>\n              <input id=\"phone\" name=\"phone\" type=\"tel\" inputmode=\"numeric\" autocomplete=\"tel-national\"\n                     placeholder=\"1X XXXX XXXX\" maxlength=\"13\" dir=\"ltr\" required aria-describedby=\"phone-hint\">\n            </div>\n            <p class=\"small\" id=\"phone-hint\" style=\"margin-block-start:6px\">رقم مصري، من غير كود الدولة.</p>\n          </div>\n          <div class=\"opt-email\" hidden>\n            <label class=\"lbl-opt\" for=\"email\">الإيميل <span>(اختياري)</span></label>\n            <div class=\"field\">\n              <input id=\"email\" name=\"email\" type=\"email\" autocomplete=\"email\" placeholder=\"name@example.com\" dir=\"ltr\">\n            </div>\n          </div>\n          <p class=\"msg msg-err\" role=\"alert\" hidden></p>\n          <button type=\"button\" class=\"reveal-email\">ضيف إيميلك (اختياري)</button>\n          <button type=\"submit\" class=\"btn btn-primary btn-block\">سجّل رقمي</button>\n          <input class=\"hp\" name=\"hp\" type=\"text\" tabindex=\"-1\" autocomplete=\"off\" aria-hidden=\"true\">\n        </form>\n        <div class=\"msg msg-ok\" role=\"status\" aria-live=\"polite\" hidden></div>\n        <p class=\"fine\">الرقم بيتستخدم في إشعار فتح التسجيل بس. مفيش رسائل إعلانية، ومش بنبيعه لأي حد. عايز رقمك يتمسح؟ ابعت من <a href=\"/contact/\">صفحة التواصل</a>.</p>\n      </div>\n\n      ",
+  "new": "<div class=\"join-card\" id=\"join\">\n        <h2>التسجيل مفتوح</h2>\n        <p class=\"join-sub\">إيميل ورقم موبايل، وكود على إيميلك. مفيش فلوس، ومفيش بطاقة، ومفيش باسورد.</p>\n        <a class=\"btn btn-primary btn-block\" href=\"https://app.mintkash.com/signup\">سجّل من التطبيق</a>\n        <p class=\"fine\">قبل ما تسجّل: أول سحب من 50.00 جنيه، وبعده من 100.00، سحبة واحدة كل 24 ساعة، على إنستاباي أو فودافون كاش. وحائط الاستبيانات لسه مقفول — <a href=\"/guides/how-much/\">الرقم الحقيقي هنا</a>.</p>\n      </div>\n\n      "
+ },
+ {
+  "label": "home: survey stage status",
+  "old": "استبيانات من شركات أبحاث</span> <span class=\"pill pill-ok\">شغالة</span>",
+  "new": "استبيانات من شركات أبحاث</span> <span class=\"pill pill-soon\">بيتجهز</span>"
+ },
+ {
+  "label": "home: payout stage status",
+  "old": "السحب والتحويل</span> <span class=\"pill pill-soon\">بيتجهز</span>",
+  "new": "السحب والتحويل</span> <span class=\"pill pill-ok\">شغال</span>"
+ },
+ {
+  "label": "home: ring note",
+  "old": "<p class=\"small\" style=\"margin:0\">المرحلة اللي فاضلة: السحب، ولما يبقى فيه إيراد حقيقي هنعلن شروطه قبل ما يفتح.</p>",
+  "new": "<p class=\"small\" style=\"margin:0\">المرحلة اللي فاضلة: حائط الاستبيانات — وهو أكبر مصدر للنقاط، ولسه مقفول.</p>"
+ },
+ {
+  "label": "home: build-in lede",
+  "old": "<p class=\"lede\" style=\"margin-block-start:var(--sp-3)\">بنبني MintKash على مراحل، وبنقولك إحنا فين بالظبط. مفيش موعد إطلاق معلن، ولما يبقى فيه تاريخ هتلاقيه هنا وفي حسابك.</p>",
+  "new": "<p class=\"lede\" style=\"margin-block-start:var(--sp-3)\">بنبني MintKash على مراحل، وبنقولك إحنا فين بالظبط. التسجيل والسحب مفتوحين، واللي لسه بيتجهز هو حائط الاستبيانات.</p>"
+ },
+ {
+  "label": "home: payout panel heading",
+  "old": "<h2>السحب مقفول دلوقتي — والشروط دي هي اللي هتتطبق أول ما يفتح</h2>",
+  "new": "<h2>السحب مفتوح — والشروط دي هي اللي بتتطبق</h2>"
+ },
+ {
+  "label": "home: payout panel lede",
+  "old": "<p class=\"lede\" style=\"margin-block-start:var(--sp-4);color:rgba(255,255,255,.72)\">مفيش تحويل فلوس النهاردة. الأرقام اللي تحت هي نفسها اللي في التطبيق، ومكتوبة هنا عشان تعرفها قبل ما تبدأ، مش بعدين.</p>",
+  "new": "<p class=\"lede\" style=\"margin-block-start:var(--sp-4);color:rgba(255,255,255,.72)\">التحويل بيتم على إنستاباي أو فودافون كاش. الأرقام اللي تحت هي نفسها اللي في التطبيق، ومكتوبة هنا عشان تعرفها قبل ما تبدأ، مش بعدين.</p>"
+ },
+ {
+  "label": "home: payout panel last fact",
+  "old": "<li><h3>نقاطك دلوقتي</h3><p>محفوظة في حسابك، ومش بتتلمس، ومش بتضيع لما الشروط تتغير.</p></li>",
+  "new": "<li><h3>أول سحبة</h3><p>بتراجع يدويًا قبل التحويل، وبعدها الطلبات بتتعامل أسرع.</p></li>"
+ },
+ {
+  "label": "home: guides section",
+  "old": "<section class=\"section\" style=\"padding-block-start:0\">\n  <div class=\"shell\">\n    <div class=\"build-in\">",
+  "new": "<section class=\"section\" style=\"padding-block-start:0\" id=\"guides\">\n  <div class=\"shell\">\n    <div class=\"section-head\">\n      <p class=\"kicker\">الأدلة</p>\n      <h2>كل سؤال قبل ما تسجّل، بإجابة من قواعد المنصة</h2>\n      <p>الأرقام اللي في التطبيق، مكتوبة برة التطبيق. ومكتوب كمان اللي لسه مش شغال.</p>\n    </div>\n    <div style=\"display:grid;gap:var(--sp-4);grid-template-columns:repeat(auto-fit,minmax(250px,1fr))\">\n      <a class=\"card\" href=\"/guides/how-much/\" style=\"text-decoration:none;color:inherit;display:block\">\n        <b style=\"font-size:var(--fs-15)\">بتكسب كام في اليوم؟</b>\n        <p class=\"small\" style=\"margin-block-start:6px\">من 0.55 لـ0.85 جنيه دلوقتي، وقد إيه عشان توصل لأول 50 جنيه.</p>\n      </a>\n      <a class=\"card\" href=\"/guides/withdraw/\" style=\"text-decoration:none;color:inherit;display:block\">\n        <b style=\"font-size:var(--fs-15)\">ازاي تسحب؟</b>\n        <p class=\"small\" style=\"margin-block-start:6px\">إنستاباي أو فودافون كاش، والخطوات زي التطبيق.</p>\n      </a>\n      <a class=\"card\" href=\"/guides/points/\" style=\"text-decoration:none;color:inherit;display:block\">\n        <b style=\"font-size:var(--fs-15)\">1000 نقطة بكام؟</b>\n        <p class=\"small\" style=\"margin-block-start:6px\">1,000 نقطة = 30 جنيه، وجدول التحويل كامل.</p>\n      </a>\n      <a class=\"card\" href=\"/guides/is-it-safe/\" style=\"text-decoration:none;color:inherit;display:block\">\n        <b style=\"font-size:var(--fs-15)\">مينت كاش نصب؟</b>\n        <p class=\"small\" style=\"margin-block-start:6px\">اللي تقدر تتأكد منه بنفسك، واللي إحنا فيه ضعفا.</p>\n      </a>\n    </div>\n    <div class=\"trust-actions\">\n      <a class=\"btn btn-ghost\" href=\"/guides/\">كل الأدلة</a>\n      <a class=\"btn btn-ghost\" href=\"/guides/earn-online-egypt/\">ازاي اربح من النت في مصر</a>\n    </div>\n  </div>\n</section>\n\n<section class=\"section\" style=\"padding-block-start:0\">\n  <div class=\"shell\">\n    <div class=\"build-in\">"
+ },
+ {
+  "label": "home: final band copy",
+  "old": "<h2>تكون من أول الناس اللي يجربوها؟</h2>\n        <p>سجّل رقمك، وهنبلّغك أول ما التسجيل يفتح. مفيش فلوس، ومفيش التزام.</p>",
+  "new": "<h2>عايز تبدأ؟</h2>\n        <p>التسجيل مفتوح. إيميل ورقم موبايل، وكود على إيميلك. مفيش فلوس، ومفيش التزام.</p>"
+ },
+ {
+  "label": "home: final band button",
+  "old": "<a class=\"btn btn-primary\" href=\"#join\">سجّل رقمي</a>",
+  "new": "<a class=\"btn btn-primary\" href=\"https://app.mintkash.com/signup\">سجّل من التطبيق</a>"
+ },
+ {
+  "label": "home: footer line",
+  "old": "<p class=\"small\" style=\"margin-block-start:var(--sp-4)\">MintKash نسخة تجريبية · السحب مش مفتوح · شروط السحب معلنة قبل الافتتاح</p>",
+  "new": "<p class=\"small\" style=\"margin-block-start:var(--sp-4)\">MintKash · التسجيل مفتوح · السحب مفتوح من 50.00 جنيه · الشروط منشورة</p>"
+ },
+ {
+  "label": "home: footer guides link",
+  "old": "<nav class=\"foot-links\" aria-label=\"روابط\"><a href=\"/terms/\">",
+  "new": "<nav class=\"foot-links\" aria-label=\"روابط\"><a href=\"/guides/\">الأدلة</a><a href=\"/terms/\">"
+ }
+]
