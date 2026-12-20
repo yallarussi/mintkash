@@ -791,6 +791,24 @@ const GAME_BOOT_JS = `
       })
       .catch(function(){ out('مش قادرين نسجل الجولة. اتأكد من النت وجرب تاني.'); });
   }
+  // الألعاب اللي ملهاش هوك نتيجة جاهز (نسخ GameDistribution): زرار ثابت بيظهر بعد
+  // المدة المعلنة، وبياخد نفس مكافأة الجولة. العداد اليومي هو اللي بيحمي الفلوس.
+  if (G.claimAfter) {
+    var started = Date.now(), btn = null;
+    function mkClaim(){
+      if (btn || posted) return;
+      btn = document.createElement('button');
+      btn.type = 'button';
+      btn.style.cssText = 'position:fixed;inset-inline:16px;bottom:16px;z-index:99;padding:14px;border:0;border-radius:14px;background:linear-gradient(145deg,#12B981,#0A8A5F);color:#fff;font:800 15px Cairo,system-ui,sans-serif;box-shadow:0 8px 24px rgba(11,31,26,.28)';
+      btn.textContent = 'استلم ' + G.perRound + ' نقاط للجولة';
+      btn.addEventListener('click', function(){ btn.remove(); btn = null; report(0); });
+      document.body.appendChild(btn);
+    }
+    var tick = setInterval(function(){
+      if (posted) { clearInterval(tick); if (btn) btn.remove(); return; }
+      if (Date.now() - started >= G.claimAfter * 1000) { clearInterval(tick); mkClaim(); }
+    }, 1000);
+  }
   window.MKRound = round;
   window.MKReport = report;
   window.MKOut = out;
@@ -801,15 +819,21 @@ const GAME_BOOT_JS = `
 // ---------------------------------------------------------------- games
 // كل لعبة: max = أقصى نتيجة مقبولة، minScore = أقل نتيجة تستاهل نقاط،
 // minElapsed = أقل زمن حقيقي لازم يكون عدّى قبل ما نقبل النتيجة.
+// كل الألعاب بتدفع نفس المكافأة الثابتة للجولة (GAME_POINTS_PER_ROUND) وبس، وبحد أقصى
+// GAME_ROUNDS_PER_DAY جولة في اليوم. مفيش عشوائية ومفيش «العب واكسب» — العداد هو الحماية،
+// مش دقة قراءة النتيجة، عشان الجولة الواحدة ما تساويش أكتر من 5 نقاط مهما حصل.
 const GAMES = {
-  motaharrak: { title: "متحركش", desc: "حط صباعك على الشاشة وثبّت. أي حركة تخسرك الجولة.", max: 300000, minScore: 10000, minElapsed: 0, unit: "ثانية", scale: 1000, ready: true },
-  reaction:   { title: "رد فعل", desc: "دوس على الهدف بأسرع ما تقدر قبل ما يختفي. 30 ثانية.", max: 80, minScore: 8, minElapsed: 24000, unit: "هدف", scale: 1, ready: true },
-  memory:     { title: "ذاكرة", desc: "اقلِب الكروت وافتكر مكان الأزواج.", max: 40, minScore: 3, minElapsed: 24000, unit: "زوج", scale: 1, ready: false },
-  math:       { title: "حساب سريع", desc: "جاوب على أكبر عدد من العمليات في 30 ثانية.", max: 60, minScore: 5, minElapsed: 24000, unit: "إجابة", scale: 1, ready: false },
-  precision:  { title: "دقة", desc: "وقّف المؤشر جوه المنطقة الصح.", max: 60, minScore: 5, minElapsed: 24000, unit: "ضربة", scale: 1, ready: false },
+  motaharrak:   { title: "متحركش", desc: "حط صباعك على الشاشة وثبّت. أي حركة تخسرك الجولة.", max: 300000, minScore: 10000, minElapsed: 0, unit: "ثانية", scale: 1000, ready: true },
+  reaction:     { title: "رد فعل", desc: "دوس على الهدف بأسرع ما تقدر قبل ما يختفي. 30 ثانية.", max: 80, minScore: 8, minElapsed: 24000, unit: "هدف", scale: 1, ready: true },
+  "shift-change": { title: "Shift Change", desc: "قدّم الطلبات للزبائن صح قبل ما الوقت يخلص.", max: 500, minScore: 0, minElapsed: 45000, claimAfter: 45, unit: "طلب", scale: 1, ready: true },
+  snareway:     { title: "Snareway", desc: "اجري واتفادى الفخاخ، وكمّل أطول مسافة.", max: 100000, minScore: 0, minElapsed: 45000, claimAfter: 45, unit: "متر", scale: 1, ready: true },
+  "full-tray":  { title: "Full Tray", desc: "شيل الصينية ووصّل الأوردرات من غير ما تقع.", max: 500, minScore: 0, minElapsed: 45000, claimAfter: 45, unit: "طلب", scale: 1, ready: true },
+  memory:       { title: "ذاكرة", desc: "اقلِب الكروت وافتكر مكان الأزواج.", max: 40, minScore: 3, minElapsed: 24000, unit: "زوج", scale: 1, ready: false },
+  math:         { title: "حساب سريع", desc: "جاوب على أكبر عدد من العمليات في 30 ثانية.", max: 60, minScore: 5, minElapsed: 24000, unit: "إجابة", scale: 1, ready: false },
+  precision:    { title: "دقة", desc: "وقّف المؤشر جوه المنطقة الصح.", max: 60, minScore: 5, minElapsed: 24000, unit: "ضربة", scale: 1, ready: false },
 };
 // اللعب بيدّي نقاط، مش فلوس. التحويل من نقطة لقرش موجود تحت وبيتفعّل لما يبقى فيه إيراد إعلاني حقيقي.
-const GAME_POINTS_PER_ROUND = 1;         // نقاط الجولة الواحدة
+const GAME_POINTS_PER_ROUND = 5;         // نقاط الجولة الواحدة — ثابتة ومعلنة
 const POINT_VALUE_PIASTERS = PIASTERS_PER_POINT; // 1 نقطة = 3 قروش (1000 نقطة = 30 جنيه)
 const GLOBAL_DAILY_POINTS_CAP = 500;     // سقف عام لكل المستخدمين في اليوم
 const GLOBAL_DAILY_PIASTERS_CAP = 3000;  // سقف 30 جنيه مكافآت ألعاب في اليوم لكل المنصة
@@ -913,7 +937,7 @@ async function handleGameFinish(env, request, userId) {
   const elapsed = Date.now() - Date.parse(row.issued_at);
 
   let reject = null;
-  if (cfg.minElapsed && elapsed < cfg.minElapsed) reject = "الجولة دي مخلصتش، النتيجة مرفوضة";
+  if (cfg.minElapsed && elapsed < cfg.minElapsed) reject = "الجولة لسه ما خلصتش. كمّل اللعب شوية وبعدها استلم.";
   else if (score > cfg.max) reject = "النتيجة أكبر من الحد المسموح";
   else if (row.game === "motaharrak" && score > elapsed + 2000) reject = "النتيجة مش منطقية، الجولة اترفضت";
   if (reject) {
@@ -926,11 +950,9 @@ async function handleGameFinish(env, request, userId) {
   const finalScore = Math.min(score, cfg.max);
   let reward = 0;
   let note = "";
-  if (!env.ADSTERRA_BANNER_KEY) {
-    note = "الإعلانات لسه مش متفعّلة، فالجولة دي مش بتدّي نقاط.";
-  } else if (GAME_POINTS_PER_ROUND <= 0) {
+  if (GAME_POINTS_PER_ROUND <= 0) {
     note = "النقاط لسه مش مفتوحة. اللعبة شغالة للتسلية.";
-  } else if (finalScore < cfg.minScore) {
+  } else if (cfg.minScore > 0 && finalScore < cfg.minScore) {
     note = "النتيجة أقل من الحد اللي بياخد نقاط. جرّب تاني.";
   } else {
     const g = await gameStats(env, userId);
@@ -961,7 +983,8 @@ async function handleGameFinish(env, request, userId) {
 
 // سكربت مشترك بيتحقن في كل لعبة: تسجيل النتيجة + الإعلان البيني
 function gameBoot(env, token, slug) {
-  const payload = { token, game: slug, adKey: env.ADSTERRA_BANNER_KEY || null, to: "/game/" + slug };
+  const cfg = gameCfg(slug);
+  const payload = { token, game: slug, adKey: env.ADSTERRA_BANNER_KEY || null, to: "/game/" + slug, claimAfter: cfg.claimAfter || 0, perRound: GAME_POINTS_PER_ROUND };
   return "<script>window.MK_GAME=" + JSON.stringify(payload) + ";</script>\n" + GAME_BOOT_JS + "\n";
 }
 
@@ -987,10 +1010,9 @@ function adBanner(env) {
 }
 
 function playPage(env, g) {
-  const adsOn = !!env.ADSTERRA_BANNER_KEY;
-  const rewardLine = !adsOn
-    ? "الإعلانات لسه مش متفعّلة في التطبيق، فاللعب مش بيدّي نقاط دلوقتي."
-    : "كل جولة عدّت حدها = " + GAME_POINTS_PER_ROUND + " نقطة، بحد أقصى " + GAME_ROUNDS_PER_DAY + " جولات في اليوم لكل الألعاب. النقاط بتتجمع، وتحويلها لفلوس لسه مش مفتوح.";
+  const per = GAME_POINTS_PER_ROUND;
+  const maxPts = per * GAME_ROUNDS_PER_DAY;
+  const left = Math.max(0, GAME_ROUNDS_PER_DAY - g.paidToday);
   const cards = Object.keys(GAMES).map(function (slug) {
     const cfg = GAMES[slug];
     const best = g.best[slug];
@@ -1001,19 +1023,36 @@ function playPage(env, g) {
       <p class="muted" style="font-size:13px;margin-top:6px">${cfg.desc}</p></div>`;
     }
     return `<div class="card" style="margin-top:12px">
-    <div class="row" style="border:0;padding-top:0"><h2 style="font-size:18px;margin:0">${cfg.title}</h2><span class="pill">${bestTxt}</span></div>
+    <div class="row" style="border:0;padding-top:0"><h2 style="font-size:18px;margin:0">${cfg.title}</h2><span class="pill">أفضل نتيجة: ${bestTxt}</span></div>
     <p class="muted" style="font-size:13px;margin-top:6px">${cfg.desc}</p>
-    <a class="chip on" href="/game/${slug}" style="display:block;text-align:center;margin-top:12px">العب</a></div>`;
+    <a class="chip on" href="/game/${slug}" style="display:block;text-align:center;margin-top:12px">العب · ${per} نقاط للجولة</a></div>`;
   }).join("");
   return shell("العب · MintKash", `
   ${nav("play")}
   ${adBanner(env)}
   <div class="card">
-    <div class="row" style="border:0;padding-top:0"><span class="muted">نقاطك</span><b>${g.points}</b></div>
-    <div class="row"><span class="muted">جولات النهاردة اللي خدت نقاط</span><b>${g.paidToday} من ${GAME_ROUNDS_PER_DAY} جولات</b></div>
-    <p class="muted" style="font-size:12.5px;margin-top:6px">${rewardLine}</p>
+    <div class="muted">بدل الألعاب النهاردة</div>
+    <div class="balance">${left} <span style="font-size:16px;color:var(--muted)">من ${GAME_ROUNDS_PER_DAY} جولات باقية</span></div>
+    <div class="muted" style="font-size:15px">${per} نقاط للجولة · أقصى ${maxPts} نقطة في اليوم (${egp(ptsToPiasters(maxPts))} جنيه)</div>
+    <div class="row" style="margin-top:12px"><span>خدت النهاردة من الألعاب</span><b>${both(ptsToPiasters(g.pointsToday), "ar")}</b></div>
+    <div class="row"><span>نقاطك كلها</span><b>${g.points}</b></div>
   </div>
-  ${cards}`);
+
+  <div class="card">
+    <h3 style="font-size:15px;margin-bottom:8px">الألعاب للعادة، والاستبيانات هي الدخل</h3>
+    <div class="row"><span>أقصى ما تجيبه الألعاب في اليوم</span><b>${maxPts} نقطة (${egp(ptsToPiasters(maxPts))} جنيه)</b></div>
+    <div class="row"><span>الاستبيان الواحد بيوصل</span><b>6,000 نقطة (180.00 جنيه)</b></div>
+    <p class="muted" style="font-size:12.5px;margin-top:8px">الألعاب بتدفع مكافأة ثابتة ومعلنة، مفيش عشوائية ومفيش «العب واكبر». عشان تكسب بجد، الاستبيانات هي الطريق.</p>
+  </div>
+
+  <div class="hint">
+    لو جولة ما خدتش نقاط، التطبيق هيقولك السبب على طول: الجولة لسه ما خلصتش، أو وصلت لحد جولات النهاردة.
+    مفيش نقاط بتضيع في السكوت.
+  </div>
+
+  ${cards}
+
+  <p class="muted" style="margin-top:14px;font-size:12.5px">السحب مش مفتوح لسه. النقاط بتتجمع في حسابك.</p>`);
 }
 
 function adInterstitialPage(env, to) {
@@ -1933,6 +1972,12 @@ async function handleTrPostback(env, request, url) {
   const isDebug = q.get("debug") === "true";
   const check = await trVerifyHash(env, url.toString());
 
+  try {
+    console.log("tr_postback " + JSON.stringify({
+      ua: request.headers.get("User-Agent") || "", ip: request.headers.get("CF-Connecting-IP") || "",
+      tx: transactionId, reward, hash_ok: check.ok, variant: check.variant, debug: isDebug,
+    }));
+  } catch (_) {}
   await logEvent(env, null, "tr_postback", {
     transaction_id: transactionId, reward, partner_id: partnerId, debug: isDebug,
     hash_ok: check.ok, hash_variant: check.variant, currency: q.get("currency") || null,
