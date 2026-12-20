@@ -224,7 +224,7 @@ h1{font-size:clamp(44px,15vw,76px);margin:0;font-weight:900;letter-spacing:-1px;
   <div id="count"></div>
 
   <section id="s-end" class="screen">
-    <p class="sub" id="endTitle">خسرت</p>
+    <p class="sub" id="endTitle">صمدت</p>
     <div class="big" id="endScore">0.0</div>
     <p class="dim" id="endUnit" style="margin:-8px 0 0">ثانية</p>
     <p class="dim" id="endReason"></p>
@@ -946,7 +946,7 @@ function lose(reason){
   app.classList.add('shake'); setTimeout(function(){ app.classList.remove('shake'); },520);
   buzz([220,90,220]); Sound.tone(300,0.45,'sawtooth',CONFIG.sound.lose,90);
   var isBest=commitScore();
-  endTitle.textContent='خسرت';
+  endTitle.textContent='صمدت';
   endScore.textContent=final.toFixed(1);
   endReason.textContent=(reason||'')+' ('+stageLabel()+')';
   endBest.textContent = isBest ? 'رقم قياسي جديد!' : ('أحسن رقم ليك: '+state.best.toFixed(1)+' ثانية');
