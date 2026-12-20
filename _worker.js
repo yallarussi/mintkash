@@ -2175,7 +2175,7 @@ async function handle(request, env, ctx) {
     await ensureSchema(env.DB);
     if (path === "/offers/wall") {
       if (env.SURVEY_WALL_OPEN !== "1") return new Response(null, { status: 303, headers: { Location: "/offers" } });
-      return html(await wallPage(env, userId, lang));
+      return await wallPage(env, userId, lang);   // returns a full Response of its own
     }
     return html(offersWallPage(await userStats(env, userId), lang));
   }
