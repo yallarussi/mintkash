@@ -268,9 +268,14 @@ wait_for_commit "$PROD_URL" "$PROD_PROJECT" "$COMMIT" || { red "production did n
 say "smoke on production"
 node scripts/smoke.mjs --base "$PROD_URL" --commit "$COMMIT" || { red "production smoke failed; roll back with ./deploy.sh rollback"; exit 1; }
 
-# The marketing site ships in the same run, from the same commit, through the same guard.
-SITE_DIST=$(mktemp -d)
-cp -a "$(cd "$(dirname "$0")" && pwd)/site/." "$SITE_DIST"/
-deploy_site
+# The marketing site ships in the same run, from the same commit, through the same guard. If site/ is
+# not there (an older branch, or a tree that predates it) the app deploy is not held hostage to it.
+if [ -d "$(cd "$(dirname "$0")" && pwd)/site" ]; then
+  SITE_DIST=$(mktemp -d)
+  cp -a "$(cd "$(dirname "$0")" && pwd)/site/." "$SITE_DIST"/
+  deploy_site
+else
+  red "no site/ directory: skipping the marketing site deploy"
+fi
 
 green "done: $COMMIT is live on $PROD_URL and $STAGING_URL"
