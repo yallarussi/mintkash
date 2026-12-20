@@ -307,12 +307,15 @@ async function main() {
   const WALLET = `t-${uniq()}@instapay`;
   let bal = await balance(a);
   let guard = 0;
-  while (bal.available < 5200 && guard < 25) {
-    await creditViaPostback(a.id, 100);
+  // 150 EGP or more, not 50: after a 50 EGP payout the next minimum is 100 EGP, so a second request can
+  // only reach the 24-hour rule if there is still 100 EGP available. At 52 EGP the second attempt is
+  // refused by the minimum and the test would report the daily rule working when it was never read.
+  while (bal.available < 15200 && guard < 10) {
+    await creditViaPostback(a.id, 5200);
     bal = await balance(a);
     guard += 1;
   }
-  check("balance is enough to test a payout", bal.available >= 5000, `available ${bal.available}`);
+  check("balance is enough to test a payout and the daily rule", bal.available >= 15200, `available ${bal.available}`);
 
   const belowMin = await req("POST", "/api/withdraw", {
     form: true, jar: a.jar,
@@ -354,14 +357,33 @@ async function main() {
   const rows = (list.json && list.json.requests) || [];
   check("the request is recorded as requested", rows.length === 1 && rows[0].status === "requested" && rows[0].amount === 5000,
     JSON.stringify(rows));
+  // A requested payout is money the user has already asked for: it must stop counting as spendable the
+  // moment it is requested, not when a human marks it pending.
   const balAfterReq = await balance(a);
-  check("requesting does not debit the balance", balAfterReq.available === bal.available, `${bal.available} -> ${balAfterReq.available}`);
+  check("an open request stops counting as spendable", balAfterReq.available === bal.available - 5000,
+    `available ${bal.available} -> ${balAfterReq.available}`);
+  check("and it is what pending now holds", Number(balAfterReq.pending || 0) === 5000, `pending ${balAfterReq.pending}`);
+  check("the total balance did not move", balAfterReq.total === bal.total, `total ${bal.total} -> ${balAfterReq.total}`);
+
+  // The reason matters as much as the refusal. Before a requested payout counted as open, the whole
+  // balance still looked spendable, so this request slipped past the available check and was refused by
+  // the daily rule instead: a refusal for the wrong reason, which is what a user would have seen too.
+  const askEgP = Math.floor(Number(balAfterReq.available || 0) / 100) + 1;
+  const aboveAvailable = await req("POST", "/api/withdraw", {
+    form: true, jar: a.jar,
+    body: { amount: String(askEgP), method: "instapay", wallet: `t-${uniq()}@instapay`, full_name: "Test User Name" },
+  });
+  const aboveMsg = decodeURIComponent(String(aboveAvailable.location || ""));
+  check(`${askEgP} EGP is refused for being above what is still available`,
+    aboveAvailable.status === 303 && /available|المتاح/.test(aboveMsg), aboveMsg || `status ${aboveAvailable.status}`);
 
   const second = await req("POST", "/api/withdraw", {
     form: true, jar: a.jar,
-    body: { amount: "50", method: "instapay", wallet: `t-${uniq()}@instapay`, full_name: "Test User Name" },
+    body: { amount: "100", method: "instapay", wallet: `t-${uniq()}@instapay`, full_name: "Test User Name" },
   });
-  check("a second request the same day is refused", second.status === 303 && String(second.location).includes("err="), String(second.location));
+  const secondMsg = decodeURIComponent(String(second.location || ""));
+  check("a second request the same day is refused by the daily rule",
+    second.status === 303 && /24 hours|24 ساعة/.test(secondMsg), secondMsg || `status ${second.status}`);
 
   section("ban event");
   const banUrl = signed(trUrl("/api/theoremreach/events", { enc_salt: "ban-" + uniq() }));
