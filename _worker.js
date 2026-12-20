@@ -12,7 +12,8 @@
  *   POST /admin/decide         → approve / reject a withdrawal
  *
  * Bindings: DB (D1), ASSETS
- * Vars:     PAYOUTS_OPEN ("0"|"1"), EMAIL_FROM, DEV_SHOW_CODE ("0"|"1")
+ * Vars:     PAYOUTS_CLOSED ("1" closes payouts; anything else or unset leaves them open),
+ *           EMAIL_FROM, DEV_SHOW_CODE ("0"|"1")
  * Secrets:  SESSION_SECRET, RESEND_API_KEY, TURNSTILE_SECRET, ADMIN_TOKEN, CPX_SECURE_KEY
  */
 
@@ -33,6 +34,10 @@ const PIASTERS_PER_POINT = 3;
 // monthly cap window. Do not write this list anywhere else in this file.
 const OPEN_WITHDRAWAL_STATUSES = ["requested", "pending", "approved"];
 const OPEN_STATUS_SQL = OPEN_WITHDRAWAL_STATUSES.map((s) => `'${s}'`).join(",");
+// Payouts are open unless someone closes them on purpose. The old PAYOUTS_OPEN flag is retired and
+// ignored: signup is open to everyone, so a closed payout door would only catch people after they had
+// already done the work. PAYOUTS_CLOSED=1 is the explicit act that shuts it.
+const payoutsOpen = (env) => env.PAYOUTS_CLOSED !== "1";
 const MIN_FIRST_WITHDRAW = 5000;         // 50 EGP on a user's first payout
 const MIN_NEXT_WITHDRAW = 10000;         // 100 EGP after that
 const WITHDRAWALS_PER_DAY = 1;
@@ -627,7 +632,7 @@ const signupClosed = (env) => env.SIGNUP_CLOSED === "1";
 function signupPage(msg = "", siteKey = "", closed = false, lang = "ar") {
   return shell(L(lang, "تسجيل الدخول · MintKash", "Sign in · MintKash"), `
   <h1 style="font-size:26px;line-height:1.5;letter-spacing:-.4px;margin-bottom:8px">${L(lang, "جاوب أسئلة من موبايلك، واجمع نقاط في حسابك", "Answer short surveys on your phone and collect points")}</h1>
-  <p class="muted" style="margin-bottom:18px">${L(lang, "الاستبيان بياخد حوالي 10 دقايق، والنقاط بتتجمع في حسابك. النسخة تجريبية والسحب مش مفتوح.", "A survey takes about 10 minutes and the points land in your account. This is a trial build and withdrawals are not open yet.")}</p>
+  <p class="muted" style="margin-bottom:18px">${L(lang, "الاستبيان بياخد حوالي 10 دقايق، والنقاط بتتجمع في حسابك، وتقدر تسحبها على إنستاباي أو فودافون كاش.", "A survey takes about 10 minutes, the points land in your account, and you can withdraw them by InstaPay or Vodafone Cash.")}</p>
 
   ${closed ? `<div class="hint">${L(lang, "التسجيل مفتوح للمختبرين بس دلوقتي. بنكمل تجهيز التطبيق، وأول ما نفتح للجميع هتلاقي إعلان هنا.", "Sign-up is open to testers only for now while we finish building. When it opens to everyone you will see it announced here.")}</div>` : ""}
   ${rateStrip(lang)}
@@ -657,7 +662,7 @@ function signupPage(msg = "", siteKey = "", closed = false, lang = "ar") {
       <button type="submit">${L(lang, "ابدأ أول استطلاع", "Start my first survey")}</button>
     </form>
   </div>
-  <div class="hint" style="margin-top:16px">${L(lang, "<b>قبل ما تسجّل:</b> السحب مش مفتوح. بتجمع نقاطك وبتشوفها في حسابك، ومفيش تحويل فلوس دلوقتي، ومفيش موعد ولا حد أدنى معلن. ومفيش أي فلوس بتدفعها إنت في أي خطوة.", "<b>Before you sign up:</b> withdrawals are not open. You collect points and see them in your account; no money moves today, and there is no promised date or minimum yet. You never pay us anything at any step.")}</div>
+  <div class="hint" style="margin-top:16px">${L(lang, "<b>قبل ما تسجّل:</b> أول سحب من 50 جنيه، وبعد كده من 100 جنيه، سحبة واحدة كل 24 ساعة، وبحد أقصى 4000 جنيه في 30 يوم، على إنستاباي أو فودافون كاش. ومفيش أي فلوس بتدفعها إنت في أي خطوة.", "<b>Before you sign up:</b> your first payout is from 50 EGP, then from 100 EGP, one payout per 24 hours, up to 4,000 EGP in 30 days, by InstaPay or Vodafone Cash. You never pay us anything at any step.")}</div>
   <p class="muted" style="margin-top:16px">${L(lang, "بالتسجيل إنت موافق على", "By signing up you accept the")} <a href="/terms">${L(lang, "الشروط", "terms")}</a> ${L(lang, "و", "and")} <a href="/privacy">${L(lang, "الخصوصية", "privacy policy")}</a>.</p>
   `, "", lang);
 }
@@ -1106,7 +1111,7 @@ function playPage(env, g) {
 
   ${cards}
 
-  <p class="muted" style="margin-top:14px;font-size:12.5px">السحب مش مفتوح لسه. النقاط بتتجمع في حسابك.</p>`);
+  <p class="muted" style="margin-top:14px;font-size:12.5px">السحب على إنستاباي أو فودافون كاش: أول سحب من 50 جنيه، وبعد كده من 100 جنيه، سحبة واحدة كل 24 ساعة.</p>`);
 }
 
 function adInterstitialPage(env, to) {
@@ -1345,7 +1350,7 @@ async function userStats(env, userId) {
     withdrawals: wCount.c || 0,
     refs: refs.c || 0,
     refPoints: pts(refPts.s || 0),
-    payoutsOpen: env.PAYOUTS_OPEN === "1",
+    payoutsOpen: payoutsOpen(env),
     wallOpen: env.SURVEY_WALL_OPEN === "1",
   };
 }
@@ -1356,7 +1361,7 @@ async function handleWithdraw(env, request, userId, lang = "ar") {
   const stats = await userStats(env, userId);
   const back = (msg) => new Response(null, { status: 303, headers: { Location: "/withdraw?err=" + encodeURIComponent(msg) } });
 
-  if (env.PAYOUTS_OPEN !== "1") return back(L(lang, "السحوبات لسه مقفولة.", "Withdrawals are not open yet."));
+  if (!payoutsOpen(env)) return back(L(lang, "السحوبات لسه مقفولة.", "Withdrawals are not open yet."));
   if (String(u.status || "active") === "banned") return back(L(lang, "الحساب ده موقوف. كلّم الدعم.", "This account is suspended. Contact support."));
 
   const form = await request.formData();
@@ -2305,7 +2310,7 @@ async function apiHandler(env, request, url, path) {
     return json({
       user: { id: u.id, email: u.email, phone: u.phone, verified: !!u.email_verified, created_at: u.created_at },
       level: m.level, inLevel: m.inLevel, surveys: m.surveys, referrals: m.refs, refCode: m.code,
-      payoutsOpen: env.PAYOUTS_OPEN === "1",
+      payoutsOpen: payoutsOpen(env),
     });
   }
 
@@ -2353,7 +2358,7 @@ async function apiHandler(env, request, url, path) {
   if (path === "/api/v1/withdrawals") {
     const rows = await env.DB.prepare("SELECT id,amount,method,status,created_at,paid_ref FROM withdrawals WHERE user_id=? ORDER BY id DESC LIMIT 20").bind(userId).all();
     const stats = await userStats(env, userId);
-    return json({ payoutsOpen: env.PAYOUTS_OPEN === "1", min: (stats.withdrawals || 0) === 0 ? MIN_FIRST_WITHDRAW : MIN_NEXT_WITHDRAW, monthlyCap: MONTHLY_CAP_PIASTERS, requests: rows.results || [], pending: stats.pending });
+    return json({ payoutsOpen: payoutsOpen(env), min: (stats.withdrawals || 0) === 0 ? MIN_FIRST_WITHDRAW : MIN_NEXT_WITHDRAW, monthlyCap: MONTHLY_CAP_PIASTERS, requests: rows.results || [], pending: stats.pending });
   }
 
   if (path === "/api/v1/notifications") {
@@ -2487,7 +2492,7 @@ async function handle(request, env, ctx) {
     const merged = {
       available: stats.available || 0,
       withdrawals: stats.withdrawals || 0,
-      payoutsOpen: env.PAYOUTS_OPEN === "1",
+      payoutsOpen: payoutsOpen(env),
     };
     const msg = url.searchParams.get("ok")
       ? L(lang, "طلبك اتسجل وهو قيد المراجعة. هتلاقيه في قائمة طلباتك تحت، وهنبلغك أول ما حالته تتغير.", "Your request is in and under review. It is listed below, and you will hear from us when the status changes.")
