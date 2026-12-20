@@ -869,7 +869,7 @@ const GAME_BOOT_JS = `
 // مش دقة قراءة النتيجة، عشان الجولة الواحدة ما تساويش أكتر من 5 نقاط مهما حصل.
 const GAMES = {
   motaharrak:   { title: "متحركش", desc: "حط صباعك على الشاشة وثبّت. أي حركة تخسرك الجولة.", max: 300000, minScore: 10000, minElapsed: 0, unit: "ثانية", scale: 1000, ready: true },
-  reaction:     { title: "رد فعل", desc: "دوس على الهدف بأسرع ما تقدر قبل ما يختفي. 30 ثانية.", max: 80, minScore: 8, minElapsed: 24000, unit: "هدف", scale: 1, ready: true },
+  reaction:     { title: "رد فعل", desc: "دوس على الهدف بأسرع ما تقدر قبل ما يختفي. 30 ثانية.", max: 250, minScore: 8, minElapsed: 24000, unit: "هدف", scale: 1, ready: true },
   "shift-change": { title: "تغيير الوردية", titleEn: "Shift Change", desc: "قدّم الطلبات للزبائن صح قبل ما الوقت يخلص.", max: 500, minScore: 0, minElapsed: 45000, claimAfter: 45, unit: "طلب", scale: 1, ready: true },
   snareway:     { title: "سنيرواي", titleEn: "Snareway", desc: "اجري واتفادى الفخاخ، وكمّل أطول مسافة.", max: 100000, minScore: 0, minElapsed: 45000, claimAfter: 45, unit: "متر", scale: 1, ready: true },
   "full-tray":  { title: "الصينية", titleEn: "Full Tray", desc: "شيل الصينية ووصّل الأوردرات من غير ما تقع.", max: 500, minScore: 0, minElapsed: 45000, claimAfter: 45, unit: "طلب", scale: 1, ready: true },

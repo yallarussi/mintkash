@@ -54,6 +54,7 @@ p{margin:0;color:#8fa3b8;font-size:15px;line-height:1.6;max-width:30ch}
       <h1>رد فعل</h1>
       <p>دوس على الدايرة الخضرا بأسرع ما تقدر قبل ما تختفي. عندك 30 ثانية.</p>
       <p id="best" style="font-size:13px">أحسن نتيجة ليك: لسه مفيش</p>
+      <p style="font-size:12px;opacity:.75">سقف الجولة 250 هدف</p>
       <button class="btn" id="startBtn">يلا نبدأ</button>
     </section>
     <section class="screen" id="s-end">
@@ -75,6 +76,9 @@ p{margin:0;color:#8fa3b8;font-size:15px;line-height:1.6;max-width:30ch}
   var barFill = document.getElementById('barFill'), flash = document.getElementById('flash');
   var endScore = document.getElementById('endScore'), endBest = document.getElementById('endBest');
   var bestEl = document.getElementById('best');
+  // سقف الجولة: نفس الرقم اللي السيرفر بيقبله (250). اللعبة بتوقف العدّ عنده،
+  // فمفيش لاعب شاطر بياخد جولته وتترفض بعد كده.
+  var CEILING = 250;
   var hits = 0, running = false, endsAt = 0, lifeTimer = 0, tickTimer = 0, currentLife = FIRST_LIFE;
 
   function best(){ try { return Number(localStorage.getItem('mk_reaction_best') || 0); } catch(e){ return 0; } }
@@ -109,6 +113,7 @@ p{margin:0;color:#8fa3b8;font-size:15px;line-height:1.6;max-width:30ch}
   }
   function hit(){
     if (!running || !target.classList.contains('on')) return;
+    if (hits >= CEILING) return;
     hits++;
     scoreEl.textContent = String(hits);
     target.classList.remove('on');

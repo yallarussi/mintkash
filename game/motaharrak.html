@@ -1254,7 +1254,7 @@ else { CG.loadingStop(); }
       .then(function(res){
         var j = res.j || {};
         if(res.ok && j.ok){
-          out(j.reward > 0 ? ('+'+j.reward+' قرش اتضافوا لرصيدك') : (j.note || 'الجولة اتسجلت'));
+          out(j.points > 0 ? ('+'+j.points+' نقطة اتضافت لرصيدك') : (j.note || 'الجولة اتسجلت'));
         } else { out(j.message || 'الجولة متسجلتش'); }
         refresh();
       })
