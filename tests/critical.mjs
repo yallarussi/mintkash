@@ -248,6 +248,8 @@ async function main() {
   check("the inviter is paid too", aAfterRef.available - balAfterRev2 === 250 * 3, `${balAfterRev2} -> ${aAfterRef.available}`);
 
   section("withdrawal validation");
+  // one wallet address belongs to one account forever, so every run needs its own
+  const WALLET = `t-${uniq()}@instapay`;
   let bal = await balance(a);
   let guard = 0;
   while (bal.available < 5200 && guard < 25) {
@@ -259,19 +261,19 @@ async function main() {
 
   const belowMin = await req("POST", "/api/withdraw", {
     form: true, jar: a.jar,
-    body: { amount: "10", method: "instapay", wallet: "tester@instapay", full_name: "Test User Name" },
+    body: { amount: "10", method: "instapay", wallet: WALLET, full_name: "Test User Name" },
   });
   check("a request below the minimum is refused", belowMin.status === 303 && String(belowMin.location).includes("err="), String(belowMin.location));
 
   const overBalance = await req("POST", "/api/withdraw", {
     form: true, jar: a.jar,
-    body: { amount: "99999", method: "instapay", wallet: "tester@instapay", full_name: "Test User Name" },
+    body: { amount: "99999", method: "instapay", wallet: WALLET, full_name: "Test User Name" },
   });
   check("a request above the balance is refused", overBalance.status === 303 && String(overBalance.location).includes("err="), String(overBalance.location));
 
   const badMethod = await req("POST", "/api/withdraw", {
     form: true, jar: a.jar,
-    body: { amount: "50", method: "paypal", wallet: "tester@instapay", full_name: "Test User Name" },
+    body: { amount: "50", method: "paypal", wallet: WALLET, full_name: "Test User Name" },
   });
   check("an unknown payout method is refused", badMethod.status === 303 && String(badMethod.location).includes("err="), String(badMethod.location));
 
@@ -283,13 +285,13 @@ async function main() {
 
   const noName = await req("POST", "/api/withdraw", {
     form: true, jar: a.jar,
-    body: { amount: "50", method: "instapay", wallet: "tester@instapay", full_name: "ab" },
+    body: { amount: "50", method: "instapay", wallet: WALLET, full_name: "ab" },
   });
   check("a missing full name is refused", noName.status === 303 && String(noName.location).includes("err="), String(noName.location));
 
   const good = await req("POST", "/api/withdraw", {
     form: true, jar: a.jar,
-    body: { amount: "50", method: "instapay", wallet: "tester@instapay", full_name: "Test User Name", show_proof: "1" },
+    body: { amount: "50", method: "instapay", wallet: WALLET, full_name: "Test User Name", show_proof: "1" },
   });
   check("a valid request is accepted", good.status === 303 && String(good.location).includes("ok=1"), `${good.status} ${good.location}`);
 
@@ -302,7 +304,7 @@ async function main() {
 
   const second = await req("POST", "/api/withdraw", {
     form: true, jar: a.jar,
-    body: { amount: "50", method: "instapay", wallet: "other@instapay", full_name: "Test User Name" },
+    body: { amount: "50", method: "instapay", wallet: `t-${uniq()}@instapay`, full_name: "Test User Name" },
   });
   check("a second request the same day is refused", second.status === 303 && String(second.location).includes("err="), String(second.location));
 
