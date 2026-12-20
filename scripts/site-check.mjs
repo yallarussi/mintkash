@@ -2,30 +2,55 @@
 /**
  * mintkash.com copy gate.
  *
- * The site promises money, so a sentence that states a temporary condition is a sentence that
- * becomes a lie the first time a door closes. "التسجيل مفتوح" was true until the origin started
- * answering 404 and then it was false for hours, on every page, in the footer.
+ * The site promises money, so a sentence that states a condition is a sentence that turns into a
+ * lie the first time a door closes. "التسجيل مفتوح" was true until the origin started answering
+ * 404, and then it was false on every page for hours.
  *
- * This gate fails the build when a page asserts a state that can change. Say what the thing IS
- * ("التسجيل مجاني، من غير بطاقة") not what it is doing right now.
+ * The rule is a CATEGORY, not a word list: a present-tense verb that asserts the system is up
+ * ("open", "available", "working", "live", "مفتوح", "شغال", "متاح") is a state claim. A sentence
+ * that describes a property ("free", "no card", "from 50 EGP", "مجاني", "من غير بطاقة") is true
+ * every second, including the seconds the site is down.
+ *
+ * Negated and conditional uses are fine: "not live", "when registration opens", "لسه مش شغال".
+ * Statements that the thing is NOT up yet are printed as WARN (they fail safe, but they go stale
+ * the day it opens, so they should be revisited).
  *
  * Run before any deploy of site/:
- *   node scripts/site-check.mjs
- * Exit 0 = clean, 1 = a page says something that will not survive the door closing.
+ *   node scripts/site-check.mjs [site]
+ * Exit 0 = clean, 1 = a page claims a state.
  */
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 
 const SITE = process.argv[2] || "site";
+const AR = "\\u0621-\\u064A";
 
-// Assertions about a switch that can be turned off. Each entry: [phrase, what to say instead].
-const BANNED = [
-  ["التسجيل مفتوح", "قول إن التسجيل مجاني، مش إنه مفتوح"],
-  ["السحب مفتوح", "قول إن السحب من 50 جنيه، مش إنه مفتوح"],
-  ["مفتوحين", "قول إن التسجيل مجاني والسحب من 50 جنيه"],
-  ["متاح دلوقتي", "قول إيه المتاح، مش إنه متاح دلوقتي"],
-  ["شغال دلوقتي", "قول إيه اللي بيعمله، مش إنه شغال دلوقتي"],
-  ["التسجيل مقفول", "الحالة دي بتتغير؛ استخدم جملة عن خاصية"],
+// Assertions that the system is up right now. [regex, what to write instead]
+const STATE_CLAIMS = [
+  [new RegExp(`(?<![${AR}])(مفتوح|مفتوحة|مفتوحين)(?![${AR}])`), "قول إن التسجيل مجاني، مش إنه مفتوح"],
+  [new RegExp(`(?<![${AR}])(شغال|شغالة|شغالين)(?![${AR}])`), "قول إيه اللي بيعمله، مش إنه شغال"],
+  [new RegExp(`(?<![${AR}])(متاح|متاحة|متاحين)(?![${AR}])`), "قول إيه المتاح، مش إنه متاح دلوقتي"],
+  [/\b(open|opens|available|working|live|running)\b/i, "say what the thing is (free, from EGP 50), not that it is up"],
+];
+
+// Negation or deferral within the same clause: "not live", "when registration opens", "لسه مش شغال".
+const SAFE_BEFORE = [
+  new RegExp(`(مش|مفيش|غير|لسه مش|ولا)[^،.]{0,12}$`),
+  /\b(not|no|never|isn'?t|aren'?t|non-|when|once|if|until|before|after|whether)\b[^.;]{0,24}$/i,
+];
+
+// Defined terms and ordinary phrases that use a state word without claiming the system is up.
+// These are terms of art, not claims: "الرصيد المتاح" is a balance, "طلب مفتوح" is a request.
+const ALLOWED = [
+  /الرصيد المتاح|رصيدك المتاح|طلب مفتوح|طلبات مفتوحة|حساب مفتوح/,
+  /\bworking on\b/i,
+  /\bopen request\b|\bavailable balance\b/i,
+];
+
+// The other direction: true today, stale the day it opens. Not fatal, but worth revisiting.
+const UNAVAILABILITY = [
+  [new RegExp(`(?<![${AR}])(بيتجهز|بيتبني|لسه مقفول|مقفول|مقفولة|قيد التنفيذ|مش جاهز)(?![${AR}])`), "لسه مش جاهز"],
+  [/\b(in progress|being built|not live|not yet open)\b/i, "still not ready"],
 ];
 
 function walk(dir, out = []) {
@@ -38,27 +63,54 @@ function walk(dir, out = []) {
   return out;
 }
 
+// One sentence is one claim. Questions are not claims.
+function sentences(line) {
+  return line.split(/(?<=[.!?؟])\s+/).map((s) => s.trim()).filter(Boolean);
+}
+
 let failures = 0;
+let warnings = 0;
 let checked = 0;
+
 for (const file of walk(SITE)) {
   checked++;
-  const text = readFileSync(file, "utf8");
-  const lines = text.split("\n");
-  for (const [phrase, advice] of BANNED) {
-    lines.forEach((line, i) => {
-      if (line.includes(phrase)) {
+  const lines = readFileSync(file, "utf8").split("\n");
+  const rel = relative(process.cwd(), file);
+
+  lines.forEach((line, i) => {
+    // Check what a person reads: tag-stripped text, plus the attribute strings that render
+    // (meta description, alt, aria-label). Class names such as class="live" are not copy.
+    const attrs = [...line.matchAll(/\b(?:content|alt|aria-label)="([^"]*)"/g)].map((m) => m[1]);
+    const text = line.replace(/<[^>]*>/g, " ") + " " + attrs.join(" ");
+    for (const s of sentences(text)) {
+      const isQuestion = /[?؟]\s*(<\/[^>]+>\s*)*$/.test(s);
+
+      for (const [re, advice] of STATE_CLAIMS) {
+        const m = re.exec(s);
+        if (!m || isQuestion) continue;
+        const before = s.slice(0, m.index);
+        if (SAFE_BEFORE.some((r) => r.test(before))) continue;
+        if (ALLOWED.some((r) => r.test(s))) continue;
         failures++;
-        console.log(`FAIL ${relative(process.cwd(), file)}:${i + 1}  «${phrase}»  → ${advice}`);
+        console.log(`FAIL ${rel}:${i + 1}  «${m[0]}»  → ${advice}`);
       }
-    });
-  }
+
+      for (const [re, advice] of UNAVAILABILITY) {
+        const m = re.exec(s);
+        if (!m) continue;
+        warnings++;
+        console.log(`warn ${rel}:${i + 1}  «${m[0]}» (${advice}) — true today, revisit the day it opens`);
+      }
+    }
+  });
 }
+
 if (!checked) {
   console.log(`FAIL no pages found under ${SITE}`);
   process.exit(1);
 }
 if (failures) {
-  console.log(`\n${failures} sentence(s) state a condition that can change. Nothing was deployed.`);
+  console.log(`\n${failures} sentence(s) claim the system is up. Nothing was deployed.`);
   process.exit(1);
 }
-console.log(`ok: ${checked} pages, no state claims`);
+console.log(`ok: ${checked} pages, no state claims${warnings ? ` (${warnings} unavailability note(s) above)` : ""}`);

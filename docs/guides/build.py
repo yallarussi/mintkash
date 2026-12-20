@@ -141,7 +141,7 @@ FOOT = """</div>
       </svg><span>MintKash · mintkash.com</span></a>
       <nav class="foot-links" aria-label="روابط"><a href="/guides/">الأدلة</a><a href="/terms/">الشروط</a><a href="/privacy/">الخصوصية</a><a href="/faq/">أسئلة شائعة</a><a href="/contact/">تواصل</a><a href="/app/">التطبيق</a></nav>
     </div>
-    <p class="small" style="margin-block-start:var(--sp-4)">MintKash · التسجيل مفتوح · السحب مفتوح من 50 جنيه · بنراجع الطلب وبنحوّل، ومفيش وقت محدد معلن · الشروط منشورة</p>
+    <p class="small" style="margin-block-start:var(--sp-4)">MintKash · التسجيل مجاني، من غير بطاقة · السحب من 50 جنيه، من غير عمولة · بنراجع الطلب وبنحوّل · الشروط منشورة</p>
   </div>
 </footer>
 <script data-cfasync="false" src="/cdn-cgi/scripts/5c5dd728/cloudflare-static/email-decode.min.js"></script>

@@ -194,6 +194,8 @@ strong,b{font-weight:700}
 .pill{font-size:var(--fs-12);font-weight:600;border-radius:var(--r-pill);padding:4px 10px;line-height:1.6;white-space:nowrap}
 .pill-ok{background:var(--accent-soft);color:var(--accent-deep);border:1px solid var(--accent-line)}
 .pill-soon{background:var(--paper-2);color:var(--ink-500);border:1px solid var(--line)}
+/* pill-fact: what the thing IS, not what it is doing right now (see scripts/site-check.mjs) */
+.pill-fact{background:var(--paper-2);color:var(--ink-500);border:1px solid var(--line)}
 .ring-card{background:var(--card);border:1px solid var(--line);border-radius:var(--r-xl);padding:var(--sp-8);
   box-shadow:var(--sh-2);display:grid;justify-items:center;gap:var(--sp-4);text-align:center}
 .ring{width:150px;height:150px;transform:rotate(-90deg)}
