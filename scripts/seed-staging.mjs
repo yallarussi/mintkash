@@ -26,10 +26,12 @@ if (!ACCOUNT || !DB || !TOKEN) {
   process.exit(2);
 }
 
-const EMAIL = "seed-test@mintkash.test";
-const PHONE = "01000000009";
-const CODE = "111111";
-const BALANCE_PIASTERS = 900; // 9 EGP, under the 50 EGP minimum
+// Two accounts on purpose: one under the payout minimum so the refusal is exercised, one over it so
+// the payout path itself can be walked. Both are marked by "seed-test" in the address and by status qa.
+const ACCOUNTS = [
+  { email: "seed-test@mintkash.test", phone: "01000000009", code: "111111", piasters: 900, ref: "SEEDMK", note: "below the 50 EGP minimum, cannot withdraw" },
+  { email: "seed-payout@mintkash.test", phone: "01000000008", code: "222222", piasters: 6000, ref: "SEEDPO", note: "60 EGP, can request a payout" },
+];
 const now = new Date().toISOString();
 
 async function d1(sql, params = []) {
@@ -45,40 +47,38 @@ async function d1(sql, params = []) {
 
 const sha256 = (s) => createHash("sha256").update(s).digest("hex");
 
-let rows = await d1("SELECT id FROM users WHERE email=?", [EMAIL]);
-let id = rows[0] && rows[0].id;
-if (!id) {
-  await d1(
-    "INSERT INTO users(email,phone,email_verified,status,created_at,ref_code) VALUES(?,?,1,'qa',?,'SEEDMK')",
-    [EMAIL, PHONE, now]
+for (const a of ACCOUNTS) {
+  let rows = await d1("SELECT id FROM users WHERE email=?", [a.email]);
+  let id = rows[0] && rows[0].id;
+  if (!id) {
+    await d1("INSERT INTO users(email,phone,email_verified,status,created_at,ref_code) VALUES(?,?,1,'qa',?,?)",
+      [a.email, a.phone, now, a.ref]);
+    rows = await d1("SELECT id FROM users WHERE email=?", [a.email]);
+    id = rows[0].id;
+    console.log(`created user ${id} (${a.email})`);
+  } else {
+    console.log(`user ${id} (${a.email}) already there`);
+  }
+
+  const bal = await d1("SELECT COALESCE(SUM(delta),0) AS b FROM ledger WHERE user_id=?", [id]);
+  const have = Number(bal[0].b || 0);
+  if (have < a.piasters) {
+    await d1("INSERT INTO ledger(user_id,delta,kind,ref,created_at) VALUES(?,?,?,?,?)", [id, a.piasters - have, "adjust", "seed-test", now]);
+    console.log(`  topped the balance to ${(a.piasters / 100).toFixed(2)} EGP`);
+  }
+
+  const codes = await d1("SELECT id FROM email_codes WHERE user_id=? AND used=0", [id]);
+  if (!codes.length) {
+    const expires = new Date(Date.now() + 3650 * 86400000).toISOString();
+    await d1("INSERT INTO email_codes(user_id,code_hash,expires_at,used,attempts,created_at) VALUES(?,?,?,0,0,?)",
+      [id, sha256(a.code), expires, now]);
+    console.log("  installed the fixed login code");
+  }
+
+  const check = await d1(
+    "SELECT u.id,u.email,u.status,(SELECT COALESCE(SUM(delta),0) FROM ledger WHERE user_id=u.id) AS piasters FROM users u WHERE u.email=?",
+    [a.email]
   );
-  rows = await d1("SELECT id FROM users WHERE email=?", [EMAIL]);
-  id = rows[0].id;
-  console.log(`created user ${id}`);
-} else {
-  console.log(`user ${id} already there`);
+  console.log(`  ${a.note}: ${JSON.stringify(check[0])}  code ${a.code}`);
 }
-
-const bal = await d1("SELECT COALESCE(SUM(delta),0) AS b FROM ledger WHERE user_id=?", [id]);
-if (Number(bal[0].b || 0) < BALANCE_PIASTERS) {
-  await d1("INSERT INTO ledger(user_id,delta,kind,ref,created_at) VALUES(?,?,?,?,?)", [
-    id, BALANCE_PIASTERS - Number(bal[0].b || 0), "adjust", "seed-test", now,
-  ]);
-  console.log("topped the balance up to 9.00 EGP");
-}
-
-const codes = await d1("SELECT id FROM email_codes WHERE user_id=? AND used=0", [id]);
-if (!codes.length) {
-  const expires = new Date(Date.now() + 3650 * 86400000).toISOString();
-  await d1("INSERT INTO email_codes(user_id,code_hash,expires_at,used,attempts,created_at) VALUES(?,?,?,0,0,?)", [
-    id, sha256(CODE), expires, now,
-  ]);
-  console.log("installed the fixed login code");
-}
-
-const check = await d1(
-  "SELECT u.id,u.email,u.status,(SELECT COALESCE(SUM(delta),0) FROM ledger WHERE user_id=u.id) AS piasters FROM users u WHERE u.email=?",
-  [EMAIL]
-);
-console.log("seeded:", JSON.stringify(check[0]));
-console.log(`\nlog in at https://mintkash-staging.pages.dev/signup with ${EMAIL} and code ${CODE}`);
+console.log("\nlog in at https://mintkash-staging.pages.dev/signup with either address and its code.");

@@ -123,7 +123,10 @@ say "deploying $COMMIT  $MSG"
 
 # A .dev.vars in the directory would be uploaded as a public asset. Never ship it.
 if [ -f .dev.vars ]; then
-  red ".dev.vars is in this directory and would be published. Move it out, then deploy."
+  red "Refusing to deploy: .dev.vars is in this directory and Pages would publish it as a public file,"
+  red "secrets and all. It is for 'wrangler pages dev' only."
+  red "Fix:  mv .dev.vars ~/mintkash.dev.vars   (keep it outside the repo), then run ./deploy.sh again."
+  red "Nothing was deployed."
   exit 1
 fi
 
