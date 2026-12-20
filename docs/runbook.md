@@ -357,6 +357,31 @@ What it enforces:
 The commit in `/api/health` is Cloudflare's own `CF_PAGES_COMMIT_SHA` for the deployment, so it is
 evidence, not a label the script writes. `./deploy.sh status` shows both sides.
 
+### The artifact is checked before it is uploaded
+
+`build_dist()` ends by running `scripts/verify-artifact.mjs` on the directory it just built, and
+`deploy_one()` refuses any directory that carries no `.verified` stamp from that run. A status code is
+not proof: a deploy that answers 200 with the wrong page is the failure this catches. Each page has to
+answer and carry a string only that page has.
+
+```
+verify-artifact failed: /terms answers 200 with its own content — status 200, 148 bytes, marker MISSING
+```
+
+Any project the gate deploys does the same before its upload. The marketing site, once its tree lands
+in `site/`, needs one line in its deploy step: `verify_artifact "$SITE_DIST" site`. Without it the
+upload refuses, which is the point.
+
+The same rules can be pointed at what a site is serving right now:
+
+```bash
+node scripts/verify-artifact.mjs --live https://app.mintkash.com --kind app
+node scripts/verify-artifact.mjs --live https://mintkash.com --kind site
+```
+
+Run both after anything changes what is being served, including a deploy by someone else. A guard
+checked against last night's output is a guard checked against the wrong thing.
+
 ## Rollback
 
 ```bash
