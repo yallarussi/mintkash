@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # MintKash guides build. Every figure lives in NUMBERS; every page is a template in pages/.
 # Change a number here and re-run: the prose in all pages follows.
-import json, os, re, sys, pathlib
+import json, os, re, shutil, sys, pathlib
 
 NUMBERS = {}
 
@@ -139,13 +139,26 @@ def render(tpl, slug, title, desc, h1):
 
 def main():
     out = {}
+    # Clear the tree we own before writing: a retired page must not survive a rebuild and keep
+    # answering its old URL with an old number.
+    try:
+        if (OUT / "guides").exists():
+            shutil.rmtree(OUT / "guides")
+        (OUT / "guides").mkdir(parents=True, exist_ok=True)
+    except OSError as e:
+        sys.exit("FAILED: cannot write to %s (%s). Pass --out DIR with a directory you can write."
+                 % (OUT, e.strerror or e))
+
     for f in sorted(PAGES.glob("*.html")):
-        text = f.read_text(encoding="utf-8")
+        try:
+            text = f.read_text(encoding="utf-8")
+        except OSError as e:
+            sys.exit("FAILED: cannot read %s (%s)." % (f, e.strerror or e))
         meta = {}
         for key in ("slug", "title", "desc", "h1"):
             m = re.search(r"^<!--%s:(.*?)-->\s*$" % key, text, re.M)
             if not m:
-                sys.exit("missing %s in %s" % (key, f))
+                sys.exit("FAILED: %s has no <!--%s:...--> header line." % (f.name, key))
             meta[key] = m.group(1).strip()
         body = re.sub(r"^<!--(slug|title|desc|h1):.*?-->\s*$", "", text, flags=re.M)
         for k in ("title", "desc", "h1"):
@@ -153,19 +166,27 @@ def main():
                 if isinstance(nv, str):
                     meta[k] = meta[k].replace("{{%s}}" % nk, nv)
         html = render(body, meta["slug"], meta["title"], meta["desc"], meta["h1"])
-        d = OUT / "guides" / meta["slug"].strip("/")
-        d.mkdir(parents=True, exist_ok=True)
-        (d / "index.html").write_text(html, encoding="utf-8")
-        out[meta["slug"].strip("/") or "hub"] = len(html)
         left = re.findall(r"\{\{[A-Z_]+\}\}", html)
         if left:
-            sys.exit("unreplaced placeholders in %s: %s" % (f.name, set(left)))
+            sys.exit("FAILED: %s still has placeholders with no value: %s" % (f.name, ", ".join(sorted(set(left)))))
+        d = OUT / "guides" / meta["slug"].strip("/")
+        try:
+            d.mkdir(parents=True, exist_ok=True)
+            (d / "index.html").write_text(html, encoding="utf-8")
+        except OSError as e:
+            sys.exit("FAILED: cannot write %s (%s)." % (d / "index.html", e.strerror or e))
+        out[meta["slug"].strip("/") or "hub"] = len(html.encode("utf-8"))
+
     # A build that writes nothing must not look like a build that worked.
     if not out:
         sys.exit("FAILED: no pages were written. Check that %s holds the page templates." % PAGES)
     for k, v in sorted(out.items()):
-        print("wrote %s  %d bytes" % ((OUT / "guides" / ("" if k == "hub" else k) / "index.html"), v))
+        path = OUT / "guides" / ("" if k == "hub" else k) / "index.html"
+        print("wrote %s  %d bytes" % (path, v))
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except KeyboardInterrupt:
+        sys.exit("stopped")
