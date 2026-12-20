@@ -1235,7 +1235,7 @@ else { CG.loadingStop(); }
 
   function out(html){
     var box = document.getElementById('mk-game-out');
-    if(!box){ box = document.createElement('p'); box.id='mk-game-out'; box.className='dim'; box.style.cssText='max-width:32ch;margin:10px 0 0;font-weight:700'; }
+    if(!box){ box = document.createElement('p'); box.id='mk-game-out'; box.className=''; box.style.cssText='max-width:26ch;margin:16px auto 0;font-weight:900;font-size:17px;line-height:1.7;text-align:center;color:#7FE7C0'; }
     var s = document.querySelector('.screen.on') || document.body;
     s.appendChild(box);
     box.textContent = html;

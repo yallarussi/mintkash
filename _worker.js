@@ -794,7 +794,7 @@ const GAME_BOOT_JS = `
     var el = document.getElementById('mk-out');
     if (!el) {
       el = document.createElement('p'); el.id = 'mk-out';
-      el.style.cssText = 'margin:14px auto 0;max-width:32ch;font-weight:800;font-size:15px;line-height:1.5;text-align:center;color:#3ddc97';
+      el.style.cssText = 'margin:16px auto 0;max-width:26ch;font-weight:900;font-size:17px;line-height:1.7;text-align:center;color:#7FE7C0';
       var sc = document.querySelector('.screen.on') || document.body; sc.appendChild(el);
     }
     el.textContent = msg;
