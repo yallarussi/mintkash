@@ -382,7 +382,7 @@ async function collect(env) {
   snapshot.checks.payoutsWaiting = waiting.results || [];
   for (const w of waiting.results || []) {
     const mins = Math.round((Date.now() - Date.parse(w.created_at)) / 60000);
-    add(`payout_waiting:${w.id}`, "warning", `payout #${w.id} waiting ${mins} min: ${(w.amount / 100).toFixed(2)} EGP by ${w.method}`, [
+    add(`payout_waiting:${w.id}`, "critical", `WITHDRAWAL REQUEST #${w.id} — ${(w.amount / 100).toFixed(2)} EGP by ${w.method}, waiting ${mins} min`, [
       `${(w.amount / 100).toFixed(2)} EGP by ${w.method} to user ${w.user_id}, requested ${w.created_at}`,
       "Nobody has paid or failed it yet. Pay it in /admin and record the transfer reference, or fail it with a reason.",
     ]);
@@ -415,6 +415,20 @@ async function collect(env) {
     add(`reversal_short:${r.provider_tx}`, "warning", `reversal on ${r.provider_tx} could not be taken in full`, [
       `user ${r.user_id}: owed ${(r.amount / 100).toFixed(2)} EGP, clawed ${(r.clawed / 100).toFixed(2)}, short ${(r.shortfall / 100).toFixed(2)}.`,
       "The account is flagged and the balance stopped at zero. Decide whether to pursue it.",
+    ]);
+  }
+
+  // 7b. the watcher itself going quiet. Everything else here assumes this code is running; if it has
+  // not completed a pass in 24 hours, nothing else in this file would ever tell you.
+  const lastRun = await env.DB.prepare(
+    "SELECT created_at FROM ops_runs WHERE kind='watch' ORDER BY id DESC LIMIT 1"
+  ).first();
+  const silentHours = lastRun ? (Date.now() - Date.parse(lastRun.created_at)) / 3600000 : 999;
+  snapshot.checks.watcherSilenceHours = Math.round(silentHours * 10) / 10;
+  if (silentHours >= 24) {
+    add("watcher_silent", "critical", `the watcher has not completed a pass in ${Math.round(silentHours)} hours`, [
+      lastRun ? `Last completed pass: ${lastRun.created_at}.` : "No completed pass is recorded at all.",
+      "Cron runs every 5 minutes. Check the Worker's triggers and its last deployment.",
     ]);
   }
 
@@ -475,13 +489,17 @@ async function runWatch(env, opts = {}) {
   }
   let email = null;
   if (fresh.length) {
-    const subject = `[MintKash] ${fresh.length} alert${fresh.length > 1 ? "s" : ""}: ${fresh[0].title}`;
-    const lines = [`MintKash alert — ${nowIso()}`, ""];
+    // One condition, one line: the subject IS the alert, so the amount is visible without opening it.
+    const subject = fresh.length === 1
+      ? `[MintKash] ${fresh[0].title}`
+      : `[MintKash] ${fresh.length} alerts: ${fresh[0].title}`;
+    const lines = [];
     for (const a of fresh) {
       lines.push(`[${a.severity.toUpperCase()}] ${a.title}`);
       for (const l of a.lines) lines.push(`    ${l}`);
       lines.push("");
     }
+    lines.push(`Raised ${nowIso()}.`);
     lines.push(`Counts: ${JSON.stringify(snap.checks.counts)}`);
     lines.push(`Health: ${JSON.stringify(snap.checks.health)}`);
     lines.push("");
