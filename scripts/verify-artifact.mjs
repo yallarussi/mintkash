@@ -127,7 +127,6 @@ const SITE_FILES = [
   { file: "assets/site.css", marker: ".join-card" },
   { file: "assets/tokens.css", marker: ":root" },
   { file: "assets/join.js", marker: "function" },
-  { file: "app/mintkash-1.0.1.apk" },
 ];
 
 const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css",
@@ -266,6 +265,25 @@ async function main() {
         check(`every asset reference is versioned (${refs} refs in ${htmls.length} pages)`, bare.length === 0,
           bare.slice(0, 5).join(" | "));
       }
+      // The APK version is written on the page three times and again in the file name, and nothing tied
+      // them together: a bumped APK with an unbumped page passed every check while telling the visitor
+      // the wrong version. The page has to agree with the file it actually links to.
+      const appPage = await readFile(join(DIST, "app/index.html"), "utf8").catch(() => null);
+      if (appPage) {
+        const apks = [...appPage.matchAll(/\/app\/([\w.-]*?)(\d+(?:\.\d+)+)\.apk/g)]
+          .map((m) => ({ file: `app/${m[1]}${m[2]}.apk`, version: m[2] }));
+        check("the app page links to an APK", apks.length > 0, apks.map((a) => a.file).join(", ") || "no /app/*.apk link found");
+        if (apks.length) {
+          const apk = apks[0];
+          const st = await stat(join(DIST, apk.file)).catch(() => null);
+          check(`${apk.file} is in the artifact and not empty`, !!st && st.size > 1000, st ? `${st.size} bytes` : "missing");
+          const shown = [...new Set([...appPage.matchAll(/\b(\d+\.\d+\.\d+)\b/g)].map((m) => m[1]))];
+          const wrong = shown.filter((v) => v !== apk.version);
+          check(`every version on the app page matches the APK it links to (${apk.version})`, wrong.length === 0,
+            wrong.length ? `the page also says ${wrong.join(", ")} but links ${apk.file}` : `says ${shown.join(", ") || "nothing"}`);
+        }
+      }
+
       for (const r of SITE_FILES) {
         const p = join(DIST, r.file);
         const st = await stat(p).catch(() => null);
