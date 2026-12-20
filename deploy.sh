@@ -106,7 +106,16 @@ deploy_one() { # project branch [dist] [kind]
 # Every file in site/ against what a base URL actually serves. index.html is served at its directory
 # and _headers is configuration, never served. This is the check that makes "the tree and the live
 # output disagree" impossible to ship: a disagreement is a failed deploy, not a quiet drift.
+# HTML is served from the edge and can lag a second or two behind the upload, so a mismatch is
+# retried once before it is called a failure. A real difference survives the retry.
 site_parity() { # base-url label
+  if site_parity_once "$@"; then return 0; fi
+  red "retrying the comparison in 4s in case the edge was still serving the previous deploy"
+  sleep 4
+  site_parity_once "$@"
+}
+
+site_parity_once() { # base-url label
   local base="$1" label="$2" f url sep code want got bad=0 n=0 ts
   ts=$(date +%s)   # /assets/* is cached immutable for a year, so ask with a fresh query: check the
                    # deployment, not the edge's copy of the last one.
