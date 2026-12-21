@@ -570,7 +570,7 @@ const shell = (title, body, extraHead = "", lang = "ar") => `<!DOCTYPE html>
   .offer-meta{font-size:12.5px;color:var(--muted);margin-top:3px}
   .offer-reward{font-weight:800;font-size:17px;color:var(--mint-deep);white-space:nowrap}
   .offer-reward span{font-size:13px;color:var(--muted);margin-inline-start:4px}
-  .demo{font-size:12px;font-weight:800;background:#FFE1A8;color:#6B4E00;padding:2px 8px;border-radius:999px;vertical-align:middle}
+  .demo{font-size:12px;font-weight:800;background:#FFE1A8;color:#6B4E00;padding:2px 8px;border-radius:999px;vertical-align:middle;white-space:nowrap}
   .req{padding-inline-start:20px;font-size:14px;color:#22352F}
   .req li{margin-bottom:6px}
   .brand .langsw{margin-inline-start:auto;font-size:12.5px;font-weight:800;color:var(--muted);text-decoration:none;border:1px solid var(--line);border-radius:999px;padding:4px 12px;background:#fff}
