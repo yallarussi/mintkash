@@ -158,10 +158,25 @@ deploy_site() {
 
   verify_artifact "$SITE_DIST" site
 
-  # A rebuild that regenerates the guides from templates drops the ad slot. Sign for it before upload.
-  say "ad units on the pages that should carry one"
-  python3 "$(cd "$(dirname "$0")" && pwd)/scripts/ad-slot.py" check "$SITE_DIST" \
-    --key "$AD_KEY" --exclude "$AD_EXCLUDE" || { red "the ad unit is missing or doubled; nothing uploaded"; exit 1; }
+  # Ads are off on this site until the allowed categories are decided (2026-12-21: a gambling ad and a
+  # fake-browser-notification ad were served). The check is inverted rather than removed, so a page that
+  # brings a unit back without a decision fails the deploy. Set AD_EXPECT=some to restore the old check.
+  AD_EXPECT="${AD_EXPECT:-none}"
+  if [ "$AD_EXPECT" = "none" ]; then
+    say "ad units: this site ships without ads"
+    carried=$(grep -rl 'bauval.org/22/' "$SITE_DIST" --include='*.html' 2>/dev/null | head -5 || true)
+    if [ -n "$carried" ]; then
+      red "a page still carries an ad unit: $carried"
+      red "nothing uploaded. Ads are off until the categories are decided."
+      exit 1
+    fi
+    green "no page carries an ad unit"
+  else
+    # A rebuild that regenerates the guides from templates drops the ad slot. Sign for it before upload.
+    say "ad units on the pages that should carry one"
+    python3 "$(cd "$(dirname "$0")" && pwd)/scripts/ad-slot.py" check "$SITE_DIST" \
+      --key "$AD_KEY" --exclude "$AD_EXCLUDE" || { red "the ad unit is missing or doubled; nothing uploaded"; exit 1; }
+  fi
 
   deploy_one "$SITE_PROJECT" main "$SITE_DIST" site
 
