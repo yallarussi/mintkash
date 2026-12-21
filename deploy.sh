@@ -248,10 +248,15 @@ fi
 
 # The marketing site promises money. A sentence that states a condition ("التسجيل مفتوح") is false
 # the moment a door closes, and it was false on every page for hours. This fails the deploy instead.
-say "site copy gate"
-if ! node scripts/site-check.mjs site; then
-  red "site copy states a condition that can change; nothing was deployed"
-  exit 1
+# It guards the site, so it runs when the site is part of this deploy and not otherwise.
+if [ "${DEPLOY_APP_ONLY:-0}" = "1" ]; then
+  say "site copy gate: skipped, this run does not deploy the site"
+else
+  say "site copy gate"
+  if ! node scripts/site-check.mjs site; then
+    red "site copy states a condition that can change; nothing was deployed"
+    exit 1
+  fi
 fi
 
 say "staging -> $STAGING_PROJECT"
@@ -301,7 +306,12 @@ node scripts/smoke.mjs --base "$PROD_URL" --commit "$COMMIT" || { red "productio
 
 # The marketing site ships in the same run, from the same commit, through the same guard. If site/ is
 # not there (an older branch, or a tree that predates it) the app deploy is not held hostage to it.
-if [ -d "$(cd "$(dirname "$0")" && pwd)/site" ]; then
+#
+# DEPLOY_APP_ONLY=1 ships the app and leaves the site to whoever owns it. The site has one owner now,
+# and an app fix should not wait for, or collide with, their deploy.
+if [ "${DEPLOY_APP_ONLY:-0}" = "1" ]; then
+  red "DEPLOY_APP_ONLY=1: the marketing site is not part of this run"
+elif [ -d "$(cd "$(dirname "$0")" && pwd)/site" ]; then
   SITE_DIST=$(mktemp -d)
   cp -a "$(cd "$(dirname "$0")" && pwd)/site/." "$SITE_DIST"/
   deploy_site

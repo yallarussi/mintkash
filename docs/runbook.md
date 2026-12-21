@@ -380,6 +380,18 @@ What it enforces:
 The commit in `/api/health` is Cloudflare's own `CF_PAGES_COMMIT_SHA` for the deployment, so it is
 evidence, not a label the script writes. `./deploy.sh status` shows both sides.
 
+### The first request after a deploy can 500 once
+
+On 2026-12-21 the production smoke failed on `/game/reaction.html` returning 500 on the first request
+after the upload, then passed a minute later on a re-run. Treat a single 500 in the smoke as warm-up
+**only if a re-run is green**:
+
+```bash
+node scripts/smoke.mjs --base https://app.mintkash.com --commit <sha>
+```
+
+If it happens on two deploys in a row, it is a bug and not warm-up, and the deploy is not finished.
+
 ### The artifact is checked before it is uploaded
 
 `build_dist()` ends by running `scripts/verify-artifact.mjs` on the directory it just built, and
