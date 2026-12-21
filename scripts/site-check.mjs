@@ -108,7 +108,9 @@ for (const file of files) {
     // Check what a person reads: tag-stripped text, plus the attribute strings that render
     // (meta description, alt, aria-label). Class names such as class="live" are not copy.
     const attrs = [...line.matchAll(/\b(?:content|alt|aria-label)="([^"]*)"/g)].map((m) => m[1]);
-    const text = line.replace(/<[^>]*>/g, " ") + " " + attrs.join(" ");
+    // JSON-LD puts a question mark inside a quoted string, so "…؟" never ended a sentence and a
+    // question read as a claim. Close the quote into a boundary before splitting.
+    const text = (line.replace(/<[^>]*>/g, " ") + " " + attrs.join(" ")).replace(/([؟?])"/g, "$1 ");
     for (const s of sentences(text)) {
       const isQuestion = /[?؟]\s*(<\/[^>]+>\s*)*$/.test(s);
 
