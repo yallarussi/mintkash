@@ -230,6 +230,15 @@ async function ensureSchema(db) {
   ]) {
     try { await db.prepare(sql).run(); } catch (_) { /* already exists */ }
   }
+  // The guards again, now that the columns they depend on exist. withdrawals.day is added by the
+  // migration above, so on a fresh database the first attempt silently failed and the one-payout-
+  // per-day rule had no backstop behind its check-then-insert.
+  for (const sql of [
+    "CREATE UNIQUE INDEX IF NOT EXISTS ledger_game_once ON ledger(ref) WHERE kind='game'",
+    "CREATE UNIQUE INDEX IF NOT EXISTS withdrawals_one_per_day ON withdrawals(user_id, day) WHERE day IS NOT NULL",
+  ]) {
+    try { await db.prepare(sql).run(); } catch (_) {}
+  }
   globalThis.__mkSchemaV = SCHEMA_VERSION;
 }
 
@@ -1429,8 +1438,7 @@ async function handleWithdraw(env, request, userId, lang = "ar") {
 
   const min = (stats.withdrawals || 0) === 0 ? MIN_FIRST_WITHDRAW : MIN_NEXT_WITHDRAW;
   if (!["instapay", "vodafone"].includes(method)) return back(L(lang, "اختار طريقة السحب.", "Choose a payout method."));
-  if (!Number.isFinite(amount) || amount < min)
-    return back(L(lang, `الحد الأدنى لسحبتك ${egp(min)} جنيه.`, `Your minimum is ${egp(min)} EGP.`));
+
   if (amount > (stats.available || 0)) return back(L(lang, "المبلغ أكبر من رصيدك المتاح.", "That is more than your available balance."));
   if (stats.monthSpent + amount > MONTHLY_CAP_PIASTERS)
     return back(L(lang, "تجاوزت سقف السحب الشهري.", "That would pass the monthly payout cap."));
@@ -1440,12 +1448,19 @@ async function handleWithdraw(env, request, userId, lang = "ar") {
   if (method === "instapay" && wallet.replace(/\s/g, "").length < 6)
     return back(L(lang, "اكتب عنوان إنستاباي صح (مثال: name@instapay).", "Enter a valid InstaPay address (for example name@instapay)."));
 
-  // one payout request per user per day (Cairo day)
+  // One payout per user per day. Checked BEFORE the minimum, because the minimum doubles after the
+  // first payout: a second request the same day would otherwise be refused with "your minimum is
+  // 100 EGP" when the real reason is that today's payout is already in. A refusal has to name the
+  // rule the user actually hit. The amount checks above stay first, because a request larger than
+  // the balance is refused on its own merits whatever day it is.
   const today = cairoDay(0);
   const todayRow = await env.DB.prepare(
     "SELECT id FROM withdrawals WHERE user_id=? AND (day=? OR created_at >= ?)"
   ).bind(userId, today, `${today}T00:00:00.000Z`).first();
   if (todayRow) return back(L(lang, "سحبة واحدة كل 24 ساعة. جرّب بكرة.", "One payout per 24 hours. Try again tomorrow."));
+
+  if (!Number.isFinite(amount) || amount < min)
+    return back(L(lang, `الحد الأدنى لسحبتك ${egp(min)} جنيه.`, `Your minimum is ${egp(min)} EGP.`));
 
   const walletNorm = wallet.replace(/[\s-]/g, "");
   const walletTaken = await env.DB.prepare(
