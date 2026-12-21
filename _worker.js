@@ -419,11 +419,30 @@ function nav(active, lang = "ar") {
 }).catch(function(){});})();</script>`;
 }
 
-async function notify(env, userId, { kind, title, body = null, href = null }) {
+// A notification is written once and read in whatever language the person is using later, so the
+// English twin has to be stored next to the Arabic one. It is stored INSIDE the same columns as
+// {"ar":"...","en":"..."} only when a caller supplies it: a call that supplies nothing stores the
+// plain string it always stored, byte for byte, so every existing row and every existing caller is
+// untouched. notifText() below is the only thing that knows about the wrapper.
+async function notify(env, userId, { kind, title, body = null, href = null, titleEn = null, bodyEn = null }) {
+  const wrap = (ar, en) => (en == null ? ar : JSON.stringify({ ar, en }));
   try {
     await env.DB.prepare("INSERT INTO notifications(user_id,kind,title,body,href,created_at) VALUES(?,?,?,?,?,?)")
-      .bind(userId, kind, title, body, href, nowIso()).run();
+      .bind(userId, kind, wrap(title, titleEn), wrap(body, bodyEn), href, nowIso()).run();
   } catch (_) { /* notifications must never break the request */ }
+}
+
+// Read a stored notification title/body in the reader's language. A plain string (every row written
+// before this existed, and every caller that passes no English) comes back exactly as it went in.
+function notifText(raw, lang = "ar") {
+  if (raw == null) return raw;
+  const s = String(raw);
+  if (s.charAt(0) !== "{") return s;
+  try {
+    const o = JSON.parse(s);
+    if (!o || typeof o !== "object") return s;
+    return (lang === "en" ? (o.en ?? o.ar) : (o.ar ?? o.en)) ?? s;
+  } catch (_) { return s; }
 }
 
 async function unreadCount(env, userId) {
@@ -442,8 +461,8 @@ async function notificationsPage(env, userId, lang = "ar") {
   <div class="card">
     <h2 style="font-size:19px;margin-bottom:10px">${L(lang, "التنبيهات", "Notifications")}</h2>
     ${list.length ? list.map((n) => `<a class="note ${n.read_at ? "" : "unread"}" href="${n.href || "#"}">
-        <div class="note-top"><b dir="auto">${n.title}</b><span class="muted" style="font-size:12px">${arDate(n.created_at, lang)}</span></div>
-        ${n.body ? `<div class="muted" dir="auto" style="font-size:13px;margin-top:2px">${n.body}</div>` : ""}
+        <div class="note-top"><b dir="auto">${notifText(n.title, lang)}</b><span class="muted" style="font-size:12px">${arDate(n.created_at, lang)}</span></div>
+        ${n.body ? `<div class="muted" dir="auto" style="font-size:13px;margin-top:2px">${notifText(n.body, lang)}</div>` : ""}
         <span class="pill" style="margin-top:6px">${label[n.kind] || n.kind}</span>
       </a>`).join("")
       : `<p class="muted">${L(lang, "مفيش تنبيهات لسه. أول ما تستلم مكافأة يومية أو تطلب سحب، هتلاقي التنبيه هنا.", "Nothing here yet. The first time you collect a daily reward or request a payout, the notice lands here.")}</p>`}
@@ -3242,7 +3261,9 @@ async function apiHandler(env, request, url, path) {
 
   if (path === "/api/v1/notifications") {
     const rows = await env.DB.prepare("SELECT id,kind,title,body,href,read_at,created_at FROM notifications WHERE user_id=? ORDER BY id DESC LIMIT 40").bind(userId).all();
-    return json({ notifications: rows.results || [], unread: await unreadCount(env, userId) });
+    const readLang = langOf(request, url);
+    const list = (rows.results || []).map((n) => ({ ...n, title: notifText(n.title, readLang), body: notifText(n.body, readLang) }));
+    return json({ notifications: list, unread: await unreadCount(env, userId) });
   }
 
   return json({ error: "not_found" }, 404);
@@ -3626,4 +3647,4 @@ async function handle(request, env, ctx) {
   return asset;
 }
 
-export { proofDisplay, daysToFirstPayout, STREAK_LADDER, GAME_POINTS_PER_ROUND, GAME_ROUNDS_PER_DAY, MIN_FIRST_WITHDRAW, streakReward, pts, ptsToPiasters };
+export { notifText, proofDisplay, daysToFirstPayout, STREAK_LADDER, GAME_POINTS_PER_ROUND, GAME_ROUNDS_PER_DAY, MIN_FIRST_WITHDRAW, streakReward, pts, ptsToPiasters };

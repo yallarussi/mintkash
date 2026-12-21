@@ -639,6 +639,24 @@ async function main() {
   });
   check("a banned account cannot request a payout", bannedWithdraw.status === 303 && String(bannedWithdraw.location).includes("err="), String(bannedWithdraw.location));
 
+
+  section("a notification is written once and read in the reader's language");
+  // A notification is stored by whichever event caused it and read later, possibly in the other
+  // language. The English twin lives in the same column as {"ar":..,"en":..} ONLY when a caller
+  // supplies it; a caller that supplies nothing must store the plain string it always stored, or
+  // every reader of that column (the API, the admin view, the push sender) starts seeing JSON.
+  const noteUser = await newUser("n");
+  const daily = await req("POST", "/api/daily", { jar: noteUser.jar, form: true, body: {} });
+  check("the daily claim is accepted", daily.status === 303, `status ${daily.status}`);
+  const notes = await req("GET", "/api/v1/notifications", { jar: noteUser.jar });
+  const noteList = (notes.json && notes.json.notifications) || [];
+  check("the daily claim wrote a notification", noteList.length >= 1, `${noteList.length}`);
+  const first = noteList[0] || {};
+  check("its title is a plain string, not a wrapper", typeof first.title === "string" && first.title.charAt(0) !== "{", String(first.title).slice(0, 60));
+  check("and it is the Arabic sentence the caller passed", /[\u0600-\u06FF]/.test(String(first.title)), String(first.title).slice(0, 60));
+  const enPage = await req("GET", "/notifications?lang=en", { jar: noteUser.jar });
+  check("the English notifications page renders without leaking the wrapper", enPage.status === 200 && !enPage.text.includes('{"ar"'), `status ${enPage.status}`);
+
   console.log(`\n${checks - failures}/${checks} checks passed`);
   if (failures) {
     console.log(`\nFAILED: ${failures} check(s). Do not deploy.`);
