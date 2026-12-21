@@ -77,6 +77,12 @@ const LIMITS = {
     minNextPiasters: 10000,       // 100 EGP after that
     largePiasters: 20000,         // 200 EGP and up: always reviewed by a human
   },
+  referral: {
+    // Referrals from one network in a day. Each one looks fine alone; the pattern is the abuse. The
+    // ceiling holds the bonus (no money moves for either side) and records it, rather than refusing
+    // the signup: the account is real, the payment is what waits.
+    perNetworkPerDay: 20,
+  },
   review: {
     newAccountDays: 7,            // a payout from an account younger than this is reviewed
     newWallet: true,              // a wallet this account has never been paid on is reviewed
@@ -108,6 +114,7 @@ function limits(env = {}) {
       maxPerHour: num(env.TR_MAX_PER_HOUR, LIMITS.surveys.maxPerHour),
     },
     withdrawals: { ...LIMITS.withdrawals },
+    referral: { ...LIMITS.referral },
     review: { ...LIMITS.review },
     network: { ...LIMITS.network, block: env.NETWORK_BLOCK === "1" },
   };
@@ -1832,9 +1839,19 @@ async function handleAdmin(env, request, url) {
   // What the guards refused, so a refusal is a thing a person can see and act on, not a silent 429.
   const refused = await env.DB.prepare(
     `SELECT name, meta, created_at FROM events
-     WHERE name IN ('signup_refused','referral_flagged','referral_skipped','credit_refused','withdraw_review')
+     WHERE name IN ('signup_refused','referral_flagged','referral_skipped','credit_refused','withdraw_review','referral_held')
      ORDER BY id DESC LIMIT 30`
   ).all();
+  // Flags are only a guard if somebody sees the shape of them. One referral from a shared address is
+  // normal; twenty from the same address in a day is a business, and it is invisible one row at a
+  // time. This groups the last seven days by network so the pattern is the first thing on the page.
+  const netRows = await env.DB.prepare(
+    `SELECT u.signup_ip AS ip, COUNT(*) AS n,
+            SUM(CASE WHEN r.credited_at IS NULL THEN 1 ELSE 0 END) AS held
+     FROM referrals r JOIN users u ON u.id=r.referee_id
+     WHERE r.created_at >= ?
+     GROUP BY u.signup_ip HAVING COUNT(*) >= 3 ORDER BY n DESC LIMIT 10`
+  ).bind(new Date(Date.now() - 7 * 86400_000).toISOString()).all();
 
   const reviewList = (openRows.results || []).filter((w) => w.status === "review").map((w) => {
     const reasons = String(w.review_reason || "").split(",").filter(Boolean);
@@ -1907,6 +1924,10 @@ async function handleAdmin(env, request, url) {
       <span class="muted" style="font-size:11px">${arDate(e.created_at)}</span></div>`;
   }).join("") || `<p class="muted">مفيش رفض مسجل.</p>`;
 
+  const netList = (netRows.results || []).map((r) => `<div class="row">
+      <span dir="ltr">${r.ip || "—"}</span>
+      <b>${r.n} إحالة · ${r.held} موقوفة</b></div>`).join("") || `<p class="muted">مفيش شبكة فيها ٣ إحالات أو أكتر في آخر ٧ أيام.</p>`;
+
   const counts = await env.DB.prepare(
     `SELECT (SELECT COUNT(*) FROM users WHERE COALESCE(status,'active')<>'qa') AS users,
             (SELECT COUNT(*) FROM users WHERE email_verified=1 AND COALESCE(status,'active')<>'qa') AS verified,
@@ -1932,6 +1953,8 @@ async function handleAdmin(env, request, url) {
     <h2 style="font-size:18px;margin:16px 0 10px">طلبات مستنية تحويل</h2>${plainList}
     <h2 style="font-size:18px;margin:16px 0 10px">آخر مدفوعات</h2>
     <div class="card">${paidList}</div>
+    <h2 style="font-size:18px;margin:16px 0 10px">شبكات فيها إحالات (٧ أيام)</h2>
+    <div class="card">${netList}</div>
     <h2 style="font-size:18px;margin:16px 0 10px">رفض مسجل (تسجيل / إحالة / إثبات)</h2>
     <div class="card">${refusedList}</div>`));
 }
@@ -2544,6 +2567,27 @@ async function creditReferralIfFirst(env, refereeId) {
       "SELECT COUNT(*) AS c FROM referrals WHERE referrer_id=? AND credited_at >= ?"
     ).bind(u.referred_by, since).first();
     if ((recent.c || 0) >= REFERRAL_MONTHLY_CAP) return;
+    // A flag nobody counts is not a guard. Twenty referrals credited from one network in a day is
+    // past any household, and each of them looks ordinary on its own. The bonus is held (both
+    // sides, no money), the row is kept unpaid so it is visible, and the panel groups the networks.
+    const lim = limits(env);
+    const referee = await env.DB.prepare("SELECT signup_ip FROM users WHERE id=?").bind(refereeId).first();
+    const netIp = referee && referee.signup_ip ? referee.signup_ip : null;
+    if (netIp) {
+      const dayAgo = new Date(Date.now() - 86400_000).toISOString();
+      const fromNet = await env.DB.prepare(
+        "SELECT COUNT(*) AS c FROM referrals r JOIN users u2 ON u2.id=r.referee_id WHERE u2.signup_ip=? AND r.credited_at >= ?"
+      ).bind(netIp, dayAgo).first();
+      if ((fromNet && fromNet.c ? fromNet.c : 0) >= lim.referral.perNetworkPerDay) {
+        await env.DB.prepare(
+          "INSERT OR IGNORE INTO referrals(referrer_id,referee_id,created_at,credited_at,amount) VALUES(?,?,?,NULL,0)"
+        ).bind(u.referred_by, refereeId, nowIso()).run();
+        await logEvent(env, refereeId, "referral_held", {
+          referrer: u.referred_by, network: netIp, from_network: fromNet.c, cap: lim.referral.perNetworkPerDay,
+        });
+        return;
+      }
+    }
     const amount = ptsToPiasters(REFERRAL_POINTS);
     await env.DB.batch([
       env.DB.prepare("INSERT OR IGNORE INTO referrals(referrer_id,referee_id,created_at,credited_at,amount) VALUES(?,?,?,?,?)")

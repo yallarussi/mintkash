@@ -147,6 +147,41 @@ const credit = (h, userId, points) =>
   h.close();
 }
 
+// ------------------------------------------------------------------ 2b. a flag somebody counts
+{
+  section("referral flags: one network cannot pay referrals all day unnoticed");
+  // This section is about the referral ceiling, so the signup-per-network cap is raised for it: with
+  // the production value the accounts would be refused before a referral could be credited.
+  const h = makeEnv({ TR_MAX_POINTS: "100000", TR_DAILY_POINTS_CAP: "500000", SIGNUP_IP_CAP: "1000", CODE_PER_IP_HOUR: "1000" });
+  const netIp = "41.65.77.77";
+  const cap = 20;                       // LIMITS.referral.perNetworkPerDay
+  const inviters = [await newUser(h, "invA", { ip: "41.65.88.1" }), await newUser(h, "invB", { ip: "41.65.88.2" })];
+  const referees = [];
+  // Two inviters, so the per-inviter monthly cap (20) is not what stops the run: the network is.
+  for (let i = 0; i < cap + 5; i++) {
+    const inviter = inviters[i % 2];
+    const r = await newUser(h, `ref${i}`, { jar: { mk_ref: inviter.refCode }, ip: netIp });
+    referees.push(r);
+  }
+  check("every referee account was created", referees.length === cap + 5, `created ${referees.length}`);
+
+  for (const r of referees) await credit(h, r.id, 100);
+
+  const credited = h.one("SELECT COUNT(*) AS c FROM referrals WHERE credited_at IS NOT NULL");
+  const held = h.one("SELECT COUNT(*) AS c FROM referrals WHERE credited_at IS NULL");
+  check("only the network ceiling pays out", credited.c === cap, `credited ${credited.c}, cap ${cap}`);
+  check("the rest are held, not silently dropped", held.c === 5, `held ${held.c}`);
+  const heldEvent = h.one("SELECT meta FROM events WHERE name='referral_held' ORDER BY id DESC LIMIT 1");
+  check("the hold is recorded with the network and the count", !!heldEvent && /41\.65\.77\.77/.test(heldEvent.meta || ""), heldEvent && heldEvent.meta);
+
+  const paidReferralRows = h.one("SELECT COUNT(*) AS c FROM ledger WHERE kind='referral'");
+  check("no money moved for a held referral", paidReferralRows.c === cap * 2, `ledger referral rows ${paidReferralRows.c}`);
+
+  const admin = await h.call("/admin", { headers: { "x-admin-token": h.env.ADMIN_TOKEN } });
+  check("the admin panel groups the network so the pattern is visible", admin.text.includes("41.65.77.77"), "network missing from the panel");
+  h.close();
+}
+
 // ------------------------------------------------------------------ 3. payout review queue
 {
   section("payout review: the first payout waits for a human, and paying is a separate act");
