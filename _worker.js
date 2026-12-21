@@ -397,17 +397,24 @@ async function verifyTurnstile(env, token, ip) {
 
 
 // ---------------------------------------------------------------- nav + notifications
+// Five tabs, and no more. Seven tabs on a 320px phone gave every tab a 22-40px touch area, which
+// is a target a thumb misses. The payout is not a tab: it is the big button on the balance screen,
+// where the money is. The invite page lives inside the account screen.
 const NAV_ITEMS = [
   ["app", "/app", "الحساب"],
   ["discover", "/discover", "اكتشف"],
   ["play", "/play", "العب"],
   ["daily", "/daily", "اليومي"],
   ["balance", "/balance", "الرصيد"],
-  ["invite", "/invite", "ادعو"],
-  ["withdraw", "/withdraw", "سحب"],
 ];
 
-const NAV_EN = { app: "Account", discover: "Surveys", play: "Play", daily: "Daily", balance: "Balance", invite: "Invite", withdraw: "Withdraw" };
+// The two nav bars must be the same bar: same items, same order, same count, one label each.
+// "Discover" is the page's own name; calling the English tab "Surveys" made the two languages look
+// like two different apps, and it left the English reader with no way to reach /withdraw.
+// English words are wider than the Arabic ones, so on a phone the longest three get a shorter twin
+// ([full, short]); both are in the HTML and the width decides which one shows. No tab is ever
+// dropped to make room.
+const NAV_EN = { app: "Account", discover: "Discover", play: "Play", daily: "Daily", balance: "Balance" };
 function nav(active, lang = "ar") {
   const links = NAV_ITEMS.map(([k, href, label]) =>
     `<a class="${active === k ? "on" : ""}" href="${href}">${lang === "en" ? (NAV_EN[k] || label) : label}</a>`).join("");
@@ -756,7 +763,15 @@ const shell = (title, body, extraHead = "", lang = "ar") => `<!DOCTYPE html>
   }
   /* English tab labels are wider than the Arabic ones, so the row scrolls on a phone. Tighten it
      before it starts cutting words; the script after the nav keeps the active tab centred. */
-  @media (max-width:420px){.nav a{padding:12px 9px;font-size:11.5px}.nav .bell{width:42px}}
+  @media (max-width:430px){
+    .nav{padding-inline:4px;gap:4px}
+    .nav .navscroll{gap:4px}
+    /* Five equal tabs, each at least 44x44, and the label has to fit inside one of them on a 320px
+       phone: that is 51px per tab once the bell takes its 36. 11.5px is what fits without cutting
+       a letter off. The .navscroll prefix outranks the plain .nav a rule further down. */
+    .nav .navscroll a{flex:1 1 0;padding:11px 2px;font-size:11.5px;min-height:44px;display:flex;align-items:center;justify-content:center}
+    .nav .bell{width:36px;font-size:14px}
+  }
   .navscroll{display:contents}
   .navscroll::-webkit-scrollbar{display:none}
   .nav a{text-align:center;padding:9px 6px;border-radius:12px;background:#fff;border:1px solid var(--line);font-weight:800;font-size:12.5px;color:var(--muted);text-decoration:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -797,6 +812,8 @@ const shell = (title, body, extraHead = "", lang = "ar") => `<!DOCTYPE html>
   .copy{display:flex;gap:8px;margin-top:8px}
   .copy input{font-size:13px;font-family:ui-monospace,Menlo,monospace;direction:ltr}
   .copy button{margin-top:0;width:auto;padding:0 16px;font-size:13px}
+  /* the payout is the main action on the balance screen, so it looks like the primary button */
+  a.btn{display:block;text-align:center;text-decoration:none;margin-top:14px;padding:15px;border-radius:12px;background:linear-gradient(145deg,var(--mint),var(--mint-deep));color:#fff;font-weight:800;font-size:16px}
   .wall{position:fixed;inset:0;background:#fff;display:flex;flex-direction:column;z-index:9}
   .wall header{display:flex;align-items:center;gap:10px;padding:10px 14px;border-bottom:1px solid var(--line);font-weight:800;font-size:14px}
   .wall header a{margin-inline-start:auto;font-size:13px;text-decoration:none}
@@ -2364,6 +2381,7 @@ function balancePage(b, lang = "ar") {
     <div class="muted">${L(lang, "متاح للسحب", "Available")}</div>
     <div class="balance">${num(pts(b.available))} <span style="font-size:18px;color:var(--muted)">${L(lang, "نقطة", "points")}</span></div>
     <div class="muted" style="font-size:15px">= ${egp(b.available)} ${L(lang, "جنيه", "EGP")}</div>
+    <a class="btn" href="/withdraw">${L(lang, "اسحب فلوسك", "Take your money out")}</a>
     <div class="row" style="margin-top:12px"><span>${L(lang, "معلّق (طلب سحب قيد المراجعة)", "On hold (payout under review)")}</span><b>${num(pts(b.pendingAmount || 0))} ${L(lang, "نقطة", "pts")}</b></div>
     <div class="row"><span>${L(lang, "اتدفع لك قبل كده", "Paid to you so far")}</span><b>${egp(b.paid || 0)} ${L(lang, "جنيه", "EGP")}</b></div>
     <div class="row"><span>${L(lang, "إجمالي رصيدك", "Total balance")}</span><b>${both(b.total || 0, lang)}</b></div>

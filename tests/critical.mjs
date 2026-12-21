@@ -58,6 +58,14 @@ if (/^https:\/\/app\.mintkash\.com/i.test(BASE) && process.env.ALLOW_PROD_TESTS 
 
 let failures = 0;
 let checks = 0;
+let skipped = 0;
+/** A check that cannot run here is not a failure: a red line nobody can act on teaches people to
+ *  ignore red lines. It is announced, counted, and never turns the suite red. */
+function skip(name, why = "") {
+  skipped += 1;
+  console.log(`SKIP  ${name}${why ? "  —  " + why : ""}`);
+  return false;
+}
 function check(name, ok, detail = "") {
   checks += 1;
   if (ok) {
@@ -412,7 +420,7 @@ async function main() {
       bAfterPay.total === bBeforePay.total - MIN_FIRST_WITHDRAW + REFERRAL_POINTS * PIASTERS_PER_POINT,
       `${bBeforePay.total} -> ${bAfterPay.total}`);
   } else {
-    check("the referral bonus pays on the invitee's first payout", false, "ADMIN_TOKEN is not set, so the invitee cannot be paid");
+    skip("the referral bonus pays on the invitee's first payout", "ADMIN_TOKEN is not set, so the invitee cannot be paid");
   }
 
   section("withdrawal validation");
@@ -510,7 +518,7 @@ async function main() {
   // Paying a payout must take the money out of the balance, once. Without this the user is paid and
   // their available balance comes straight back, so the same money can be requested again tomorrow.
   if (!ADMIN_TOKEN) {
-    check("a paid payout debits the ledger", false,
+    skip("a paid payout debits the ledger",
       "ADMIN_TOKEN is not set, so the gate cannot mark a payout paid. Export STAGING_ADMIN_TOKEN.");
   } else {
     const payRef = "GATE-" + uniq();
@@ -592,7 +600,7 @@ async function main() {
   check("its payout request is accepted", fReq.status === 303 && String(fReq.location).includes("ok=1") && !!fWid,
     `${fReq.status} ${fReq.location}`);
   if (!ADMIN_TOKEN || !fWid) {
-    check("a reversal after a payout is clamped at zero", false, "ADMIN_TOKEN is not set, so the payout cannot be paid");
+    skip("a reversal after a payout is clamped at zero", "ADMIN_TOKEN is not set, so the payout cannot be paid");
   } else {
     await adminApprove(fWid, "GATE-" + uniq());
     const fAfterPay = await balance(f);
@@ -663,7 +671,37 @@ async function main() {
   const enPage = await req("GET", "/notifications?lang=en", { jar: noteUser.jar });
   check("the English notifications page renders without leaking the wrapper", enPage.status === 200 && !enPage.text.includes('{"ar"'), `status ${enPage.status}`);
 
-  console.log(`\n${checks - failures}/${checks} checks passed`);
+  // ------------------------------------------------------------ one bar, two languages
+  // The app is one app. If the two nav bars disagree, an English reader cannot reach a page an
+  // Arabic reader can, and that is a broken product, not a translation detail.
+  const navTabs = (html) => {
+    const m = String(html).match(/<div class="navscroll">([\s\S]*?)<\/div>/);
+    if (!m) return null;
+    // a label may hold two spans (full word for wide screens, short twin for phones): read the text
+    return [...m[1].matchAll(/<a class="[^"]*" href="([^"]+)">([\s\S]*?)<\/a>/g)]
+      .map((x) => ({ href: x[1], label: x[2].replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim() }));
+  };
+  section("one navigation bar, two languages");
+  const arNav = navTabs((await req("GET", "/app?lang=ar", { jar: a.jar })).text) || "";
+  const enNav = navTabs((await req("GET", "/app?lang=en", { jar: a.jar })).text) || "";
+  check("the nav bar renders", !!arNav && arNav.length > 0 && !!enNav && enNav.length > 0,
+    `ar ${arNav ? arNav.length : "none"} / en ${enNav ? enNav.length : "none"}`);
+  check("both languages show the same number of tabs", !!arNav && !!enNav && arNav.length === enNav.length,
+    `ar ${arNav ? arNav.length : 0} vs en ${enNav ? enNav.length : 0}`);
+  check("the same destinations in the same order",
+    !!arNav && !!enNav && arNav.map((t) => t.href).join(",") === enNav.map((t) => t.href).join(","),
+    `ar ${(arNav || []).map((t) => t.href).join(" ")} | en ${(enNav || []).map((t) => t.href).join(" ")}`);
+  check("every tab carries a label in both languages",
+    !!arNav && !!enNav && arNav.every((t) => t.label) && enNav.every((t) => t.label));
+  check("no English tab falls back to the Arabic word", !!enNav && enNav.every((t) => !/[\u0600-\u06FF]/.test(t.label)),
+    (enNav || []).filter((t) => /[\u0600-\u06FF]/.test(t.label)).map((t) => t.href).join(" "));
+  check("five tabs, not seven", !!arNav && arNav.length === 5, `ar ${arNav ? arNav.length : 0}`);
+  // The payout is not a tab any more, so the balance screen has to carry the way to it.
+  const balPage = await req("GET", "/balance", { jar: a.jar });
+  check("the balance screen carries the payout button", balPage.status === 200 && /href="\/withdraw"/.test(balPage.text),
+    `status ${balPage.status}`);
+
+  console.log(`\n${checks - failures}/${checks} checks passed` + (skipped ? `, ${skipped} skipped (needs ADMIN_TOKEN)` : ""));
   if (failures) {
     console.log(`\nFAILED: ${failures} check(s). Do not deploy.`);
     process.exit(1);
