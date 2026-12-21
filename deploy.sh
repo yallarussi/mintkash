@@ -391,6 +391,14 @@ if [ "${1:-deploy}" = "--skip-tests" ]; then
         --arg u "${USER:-unknown}" '{commit:$c, reason:$r, host:$h, user:$u, skipped:["critical-path tests","login-code caps"]}')"
   red "recorded as deploy_skipped_tests in the production events table"
 else
+  # The guard suite needs no network and no database of ours: it runs the real worker in Node against
+  # a temporary SQLite file, so it costs nothing and can never touch production data. It runs first
+  # because it is the cheapest way to catch a guard that stopped guarding.
+  say "guard tests (local, temporary database, no network)"
+  if ! node tests/guards.mjs; then
+    red "a guard does not hold. Nothing was deployed."
+    exit 1
+  fi
   need STAGING_TR_SECRET_KEY STAGING_ADMIN_TOKEN
   say "critical-path tests against staging, commit $COMMIT"
   if ! BASE="$STAGING_URL" TR_SECRET_KEY="$STAGING_TR_SECRET_KEY" ADMIN_TOKEN="$STAGING_ADMIN_TOKEN" \

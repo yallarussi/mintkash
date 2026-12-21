@@ -32,16 +32,91 @@ const PIASTERS_PER_POINT = 3;
 // A payout is "open" from the moment the user asks until a human pays it or it fails.
 // ONE definition, used for the pending amount, for available (total minus open) and for the
 // monthly cap window. Do not write this list anywhere else in this file.
-const OPEN_WITHDRAWAL_STATUSES = ["requested", "pending", "approved"];
+// 'review' and 'approved' are open: the money has been asked for and not paid yet. Leaving them out
+// would make a payout that is waiting for a human look spendable again.
+const OPEN_WITHDRAWAL_STATUSES = ["review", "requested", "pending", "approved"];
 const OPEN_STATUS_SQL = OPEN_WITHDRAWAL_STATUSES.map((s) => `'${s}'`).join(",");
 // Payouts are open unless someone closes them on purpose. The old PAYOUTS_OPEN flag is retired and
 // ignored: signup is open to everyone, so a closed payout door would only catch people after they had
 // already done the work. PAYOUTS_CLOSED=1 is the explicit act that shuts it.
 const payoutsOpen = (env) => env.PAYOUTS_CLOSED !== "1";
-const MIN_FIRST_WITHDRAW = 5000;         // 50 EGP on a user's first payout
-const MIN_NEXT_WITHDRAW = 10000;         // 100 EGP after that
-const WITHDRAWALS_PER_DAY = 1;
-const MONTHLY_CAP_PIASTERS = 400000;     // 4,000 EGP per rolling 30 days
+// ---- limits: every number that decides whether something is allowed, in one object -------------
+// One place, on purpose. A limit written in two places is a limit that disagrees with itself: the
+// admin panel used to promise a 2,000 EGP monthly cap while the code enforced 4,000. Everything
+// below is the default; limits(env) resolves the staging overrides in this same function, and
+// /api/health reports the resolved numbers so a test can compare against what the code actually
+// reads instead of against a number typed into the test.
+const LIMITS = {
+  signup: {
+    // Shared phones are real in Egypt: a brother and a sister, or the household phone. The phone
+    // number is unique and is what actually stops a second account; the device ceiling is a second
+    // line, and the account that would be the third on one device is refused AND recorded so a human
+    // sees it instead of it vanishing.
+    deviceCap: 2,
+    ipCapPerDay: 5,          // deliberately loose: CGNAT puts many real people behind one address
+    codePerAccountHour: 6,
+    codePerIpHour: 12,
+    codeCooldownSec: 60,
+    verifyFailsPerHour: 10,
+    verifyAttemptsPerCode: 5,
+  },
+  surveys: {
+    maxPointsPerPostback: 6000,   // the largest single survey the product advertises (180 EGP)
+    maxPointsPerDay: 20000,
+    // Completions per account per rolling hour. A count, not a value: a person who genuinely
+    // answers twelve surveys in an hour is unusual, and a person who answers thirteen is a person
+    // to look at. A points ceiling here would refuse a real long survey and blame the user for it.
+    maxPerHour: 12,
+  },
+  withdrawals: {
+    perDay: 1,
+    perWeek: 3,                   // any 7 days, whatever the amount
+    maxWeekPiasters: 300000,      // 3,000 EGP in any 7 days
+    monthlyCapPiasters: 400000,   // 4,000 EGP per rolling 30 days
+    minFirstPiasters: 5000,       // 50 EGP on a user's first payout
+    minNextPiasters: 10000,       // 100 EGP after that
+    largePiasters: 20000,         // 200 EGP and up: always reviewed by a human
+  },
+  review: {
+    newAccountDays: 7,            // a payout from an account younger than this is reviewed
+    newWallet: true,              // a wallet this account has never been paid on is reviewed
+    flaggedAccount: true,         // an account marked 'flagged' is reviewed
+  },
+  network: {
+    // Off by default. Blocking a completion because of the network it came from can close the door
+    // on real people, so it is measured first and turned on by a decision, not by a default.
+    block: false,
+    blockClasses: ["datacenter", "vpn"],
+  },
+};
+
+/** Resolve the limits for this environment. The only place env overrides are read. */
+function limits(env = {}) {
+  const num = (v, d) => { const n = Number(v); return Number.isFinite(n) && n > 0 ? n : d; };
+  return {
+    signup: {
+      ...LIMITS.signup,
+      deviceCap: num(env.SIGNUP_DEVICE_CAP, LIMITS.signup.deviceCap),
+      ipCapPerDay: num(env.SIGNUP_IP_CAP, LIMITS.signup.ipCapPerDay),
+      codePerAccountHour: num(env.CODE_PER_ACCOUNT_HOUR, LIMITS.signup.codePerAccountHour),
+      codePerIpHour: num(env.CODE_PER_IP_HOUR, LIMITS.signup.codePerIpHour),
+    },
+    surveys: {
+      ...LIMITS.surveys,
+      maxPointsPerPostback: num(env.TR_MAX_POINTS, LIMITS.surveys.maxPointsPerPostback),
+      maxPointsPerDay: num(env.TR_DAILY_POINTS_CAP, LIMITS.surveys.maxPointsPerDay),
+      maxPerHour: num(env.TR_MAX_PER_HOUR, LIMITS.surveys.maxPerHour),
+    },
+    withdrawals: { ...LIMITS.withdrawals },
+    review: { ...LIMITS.review },
+    network: { ...LIMITS.network, block: env.NETWORK_BLOCK === "1" },
+  };
+}
+
+const MIN_FIRST_WITHDRAW = LIMITS.withdrawals.minFirstPiasters;  // 50 EGP on a user's first payout
+const MIN_NEXT_WITHDRAW = LIMITS.withdrawals.minNextPiasters;    // 100 EGP after that
+const WITHDRAWALS_PER_DAY = LIMITS.withdrawals.perDay;
+const MONTHLY_CAP_PIASTERS = LIMITS.withdrawals.monthlyCapPiasters; // 4,000 EGP per rolling 30 days
 const ACCOUNT_AGE_DAYS = 3;
 const MIN_SURVEYS = 1;
 const CODE_TTL_MIN = 15;
@@ -169,7 +244,7 @@ function arDate(iso, lang = "ar") {
 // ---------------------------------------------------------------- schema
 // المخطط بيتظبط مرة واحدة لكل isolate، مش ٢٢ استعلام في كل طلب.
 // غيّر SCHEMA_VERSION لما تضيف مايغريشن جديد.
-const SCHEMA_VERSION = 4;
+const SCHEMA_VERSION = 5;
 
 async function ensureSchema(db) {
   if (globalThis.__mkSchemaV === SCHEMA_VERSION) return;
@@ -180,7 +255,9 @@ async function ensureSchema(db) {
     "CREATE INDEX IF NOT EXISTS ledger_user ON ledger(user_id)",
     "CREATE TABLE IF NOT EXISTS surveys(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, provider TEXT NOT NULL, provider_tx TEXT UNIQUE NOT NULL, amount INTEGER NOT NULL, created_at TEXT NOT NULL)",
     "CREATE INDEX IF NOT EXISTS surveys_user ON surveys(user_id)",
-    "CREATE TABLE IF NOT EXISTS withdrawals(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, amount INTEGER NOT NULL, method TEXT NOT NULL, wallet TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', note TEXT, created_at TEXT NOT NULL, decided_at TEXT, paid_ref TEXT)",
+    "CREATE TABLE IF NOT EXISTS withdrawals(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, amount INTEGER NOT NULL, method TEXT NOT NULL, wallet TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', note TEXT, created_at TEXT NOT NULL, decided_at TEXT, paid_ref TEXT, review_reason TEXT, reviewed_at TEXT, reviewed_by TEXT, public_ref TEXT)",
+    "CREATE TABLE IF NOT EXISTS withdrawal_reviews(id INTEGER PRIMARY KEY AUTOINCREMENT, withdrawal_id INTEGER NOT NULL, action TEXT NOT NULL, note TEXT, actor TEXT, created_at TEXT NOT NULL)",
+    "CREATE INDEX IF NOT EXISTS withdrawal_reviews_wd ON withdrawal_reviews(withdrawal_id)",
     "CREATE INDEX IF NOT EXISTS withdrawals_status ON withdrawals(status)",
     "CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, name TEXT NOT NULL, meta TEXT, created_at TEXT NOT NULL)",
     // A paid payout writes exactly one ledger row. The index is what makes a double click in /admin
@@ -195,7 +272,7 @@ async function ensureSchema(db) {
     "CREATE TABLE IF NOT EXISTS offers(id INTEGER PRIMARY KEY AUTOINCREMENT, provider TEXT NOT NULL, kind TEXT NOT NULL, title TEXT NOT NULL, minutes INTEGER NOT NULL DEFAULT 5, reward INTEGER NOT NULL, active INTEGER NOT NULL DEFAULT 1, url TEXT, created_at TEXT NOT NULL)",
     "CREATE TABLE IF NOT EXISTS game_sessions(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, nonce TEXT UNIQUE NOT NULL, issued_at TEXT NOT NULL, expires_at TEXT NOT NULL, used_at TEXT, score_ms INTEGER, reward INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL)",
     "CREATE INDEX IF NOT EXISTS game_sessions_user ON game_sessions(user_id)",
-    "CREATE TABLE IF NOT EXISTS tr_sessions(transaction_id TEXT PRIMARY KEY, user_id INTEGER NOT NULL, created_at TEXT NOT NULL, credited_at TEXT)",
+    "CREATE TABLE IF NOT EXISTS tr_sessions(transaction_id TEXT PRIMARY KEY, user_id INTEGER NOT NULL, created_at TEXT NOT NULL, credited_at TEXT, ip TEXT, asn INTEGER, country TEXT, net_class TEXT)",
     "CREATE INDEX IF NOT EXISTS tr_sessions_user ON tr_sessions(user_id)",
     "CREATE TABLE IF NOT EXISTS referrals(id INTEGER PRIMARY KEY AUTOINCREMENT, referrer_id INTEGER NOT NULL, referee_id INTEGER NOT NULL UNIQUE, created_at TEXT NOT NULL, credited_at TEXT, amount INTEGER NOT NULL DEFAULT 0)",
     "CREATE INDEX IF NOT EXISTS referrals_referrer ON referrals(referrer_id)",
@@ -212,6 +289,7 @@ async function ensureSchema(db) {
   for (const sql of [
     "CREATE UNIQUE INDEX IF NOT EXISTS ledger_game_once ON ledger(ref) WHERE kind='game'",
     "CREATE UNIQUE INDEX IF NOT EXISTS withdrawals_one_per_day ON withdrawals(user_id, day) WHERE day IS NOT NULL",
+    "CREATE UNIQUE INDEX IF NOT EXISTS withdrawals_public_ref ON withdrawals(public_ref) WHERE public_ref IS NOT NULL",
   ]) {
     try { await db.prepare(sql).run(); } catch (_) {}
   }
@@ -227,6 +305,14 @@ async function ensureSchema(db) {
     "ALTER TABLE withdrawals ADD COLUMN fail_reason TEXT",
     "ALTER TABLE withdrawals ADD COLUMN day TEXT",
     "ALTER TABLE tr_orphans ADD COLUMN reason TEXT",
+    "ALTER TABLE withdrawals ADD COLUMN review_reason TEXT",
+    "ALTER TABLE withdrawals ADD COLUMN reviewed_at TEXT",
+    "ALTER TABLE withdrawals ADD COLUMN reviewed_by TEXT",
+    "ALTER TABLE withdrawals ADD COLUMN public_ref TEXT",
+    "ALTER TABLE tr_sessions ADD COLUMN ip TEXT",
+    "ALTER TABLE tr_sessions ADD COLUMN asn INTEGER",
+    "ALTER TABLE tr_sessions ADD COLUMN country TEXT",
+    "ALTER TABLE tr_sessions ADD COLUMN net_class TEXT",
   ]) {
     try { await db.prepare(sql).run(); } catch (_) { /* already exists */ }
   }
@@ -236,6 +322,7 @@ async function ensureSchema(db) {
   for (const sql of [
     "CREATE UNIQUE INDEX IF NOT EXISTS ledger_game_once ON ledger(ref) WHERE kind='game'",
     "CREATE UNIQUE INDEX IF NOT EXISTS withdrawals_one_per_day ON withdrawals(user_id, day) WHERE day IS NOT NULL",
+    "CREATE UNIQUE INDEX IF NOT EXISTS withdrawals_public_ref ON withdrawals(public_ref) WHERE public_ref IS NOT NULL",
   ]) {
     try { await db.prepare(sql).run(); } catch (_) {}
   }
@@ -515,9 +602,10 @@ const rateStrip = (lang) => `<div class="rate"><span>${L(lang, "1000 نقطة = 
 
 const statusPill = (st, lang) => {
   const map = {
-    requested: [L(lang, "مطلوب", "Requested"), ""],
-    pending: [L(lang, "مطلوب", "Requested"), ""],
-    approved: [L(lang, "اتوافق عليه", "Approved"), ""],
+    review: [L(lang, "قيد المراجعة", "Under review"), ""],
+    requested: [L(lang, "مستني التحويل", "Awaiting transfer"), ""],
+    pending: [L(lang, "مستني التحويل", "Awaiting transfer"), ""],
+    approved: [L(lang, "اتوافق عليه — جاري التحويل", "Approved — transferring"), ""],
     paid: [L(lang, "اتدفع", "Paid"), ""],
     // Both stored states read «مرفوض» to the user: the request was refused. The stored value stays
     // `failed` so nothing in the ledger or the payout history changes.
@@ -1200,9 +1288,10 @@ async function handleSignup(env, request, lang = "ar") {
   const tsToken = String(form.get("cf-turnstile-response") || "");
 
   await ensureSchema(env.DB);
-  // Caps are env-overridable so the staging test suite can create accounts; production leaves them unset.
-  const DEVICE_CAP = Number(env.SIGNUP_DEVICE_CAP || 2);
-  const IP_CAP = Number(env.SIGNUP_IP_CAP || 5);
+  // Caps come from limits(); the staging suite overrides them there, production leaves them unset.
+  const lim = limits(env);
+  const DEVICE_CAP = lim.signup.deviceCap;
+  const IP_CAP = lim.signup.ipCapPerDay;
   const err = (msgAr, msgEn, code, closed) => html(signupPage(L(lang, msgAr, msgEn), env.TURNSTILE_SITE_KEY, closed, lang), code);
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return err("الإيميل مش صحيح.", "That email is not valid.", 400);
   if (!signupAllowed(env, email)) return err("التسجيل مقفول مؤقتًا. بنكمل تجهيز التطبيق وهنفتحه للجميع قريب.", "Sign-up is closed for now while we finish building. It opens to everyone soon.", 403, true);
@@ -1238,12 +1327,22 @@ async function handleSignup(env, request, lang = "ar") {
     // حدود قبل إنشاء حساب جديد: ٢ لكل جهاز، و٥ لكل IP في ٢٤ ساعة
     const devCount = await env.DB.prepare("SELECT COUNT(*) AS c FROM users WHERE device_hash=?").bind(deviceId).first();
     if ((devCount && devCount.c ? devCount.c : 0) >= DEVICE_CAP) {
+      // The phone number is what actually stops a second account; this is the second line. A refusal
+      // nobody can see is a refusal nobody can review, so it is recorded with the facts a human needs
+      // to tell a shared family phone from a farm.
+      await logEvent(env, null, "signup_refused", {
+        reason: "device_cap", cap: DEVICE_CAP, on_device: devCount.c,
+        device: deviceId.slice(0, 12), ip: ip || null, domain: email.split("@")[1] || null,
+      });
       return html(signupPage(L(lang, "الجهاز ده عليه حسابين خلاص. سجّل دخول بالحساب اللي عندك.", "This device already has two accounts. Sign in with the one you have."), env.TURNSTILE_SITE_KEY, false, lang), 429, devCookie);
     }
     const ipCount = await env.DB.prepare(
       "SELECT COUNT(*) AS c FROM users WHERE signup_ip=? AND created_at>=?"
     ).bind(ip, new Date(Date.now() - 86400000).toISOString()).first();
     if ((ipCount && ipCount.c ? ipCount.c : 0) >= IP_CAP) {
+      await logEvent(env, null, "signup_refused", {
+        reason: "ip_cap", cap: IP_CAP, from_ip: ipCount.c, ip: ip || null, domain: email.split("@")[1] || null,
+      });
       return html(signupPage(L(lang, "عدد الحسابات من الشبكة دي وصل الحد النهاردة. جرّب بكرة.", "The sign-up limit for this network is reached for today. Try tomorrow."), env.TURNSTILE_SITE_KEY, false, lang), 429, devCookie);
     }
     // The code goes out before the row exists. An account that cannot receive its code is a person
@@ -1252,7 +1351,7 @@ async function handleSignup(env, request, lang = "ar") {
     const ipCodes = await env.DB.prepare(
       "SELECT COUNT(*) AS c FROM email_codes c JOIN users u ON u.id=c.user_id WHERE u.signup_ip=? AND c.created_at>=?"
     ).bind(ip, new Date(Date.now() - 3600_000).toISOString()).first();
-    if ((ipCodes && ipCodes.c ? ipCodes.c : 0) >= Number(env.CODE_PER_IP_HOUR || 12)) {
+    if ((ipCodes && ipCodes.c ? ipCodes.c : 0) >= lim.signup.codePerIpHour) {
       await logEvent(env, null, "code_refused", { reason: "ip_cap", ip, count: ipCodes.c, before_account: true });
       return err("طلبات كتير من الشبكة دي. جرّب بعد شوية.", "Too many requests from this network. Try again a little later.", 429);
     }
@@ -1264,17 +1363,39 @@ async function handleSignup(env, request, lang = "ar") {
     }
 
     const refCode = String(cookieGet(request, "mk_ref") || "").trim().toUpperCase();
-    const referrer = refCode ? await env.DB.prepare("SELECT id FROM users WHERE ref_code=?").bind(refCode).first() : null;
+    const referrer = refCode
+      ? await env.DB.prepare("SELECT id, device_hash, signup_ip FROM users WHERE ref_code=?").bind(refCode).first()
+      : null;
+    // Who may pay a referral. One shared signal is not fraud: Egypt runs on CGNAT, and a family phone
+    // is normal. Both together — the same device and the same address — is the same person paying
+    // themselves, and that is the only combination that stops the bonus. One signal alone is paid and
+    // flagged for a human to look at.
+    let paysReferral = !!referrer;
+    if (referrer) {
+      const sameDevice = !!(referrer.device_hash && referrer.device_hash === deviceId);
+      const sameIp = !!(referrer.signup_ip && ip && referrer.signup_ip === ip);
+      if (sameDevice && sameIp) {
+        paysReferral = false;
+        await logEvent(env, null, "referral_skipped", {
+          reason: "same_device_and_ip", ref_code: refCode, ip: ip || null, device: deviceId.slice(0, 12),
+        });
+      } else if (sameDevice || sameIp) {
+        await logEvent(env, null, "referral_flagged", {
+          signal: sameDevice ? "device" : "ip", ref_code: refCode, ip: ip || null,
+          device: sameDevice ? deviceId.slice(0, 12) : null,
+        });
+      }
+    }
     const myCode = await uniqueRefCode(env);
     const res = await env.DB.prepare(
       "INSERT INTO users(email,phone,email_verified,created_at,signup_ip,device_hash,asn,country,referred_by,ref_code) VALUES(?,?,0,?,?,?,?,?,?,?)"
     ).bind(email, phone, nowIso(), ip, deviceId, cf.asn || null, cf.country || null,
-      referrer && referrer.id ? referrer.id : null, myCode).run();
+      paysReferral && referrer ? referrer.id : null, myCode).run();
     userId = res.meta.last_row_id;
     await logEvent(env, userId, "signup", { country: cf.country || null, ref: referrer ? refCode : null });
     // A referral that silently pays nobody reads as "no referrals are happening". Record every
     // signup that carried no usable code so the count is visible the next morning.
-    if (!referrer) {
+    if (!paysReferral) {
       await logEvent(env, userId, "referral_skipped", {
         ref_code: refCode || null,
         had_cookie: !!refCode,
@@ -1298,13 +1419,13 @@ async function handleSignup(env, request, lang = "ar") {
     `لو الرقم ده على حساب، بعتنا الكود على ${shown}. سجّل دخول بالإيميل ده.`,
     `If that number is on an account, we sent the code to ${shown}. Sign in with that address.`),
     env.TURNSTILE_SITE_KEY, false, lang), 200, devCookie);
-  const perAccountCap = Number(env.CODE_PER_ACCOUNT_HOUR || 6);
-  const perIpCap = Number(env.CODE_PER_IP_HOUR || 12);
+  const perAccountCap = lim.signup.codePerAccountHour;
+  const perIpCap = lim.signup.codePerIpHour;
   const last = await env.DB.prepare(
     "SELECT created_at FROM email_codes WHERE user_id=? ORDER BY id DESC LIMIT 1"
   ).bind(userId).first();
   const hourAgo = new Date(Date.now() - 3600_000).toISOString();
-  if (last && Date.now() - new Date(last.created_at).getTime() < 60_000) {
+  if (last && Date.now() - new Date(last.created_at).getTime() < lim.signup.codeCooldownSec * 1000) {
     return masked ? maskedPage() : html(verifyPage(destEmail, "", lang), 200, devCookie);
   }
   const perAccount = await env.DB.prepare(
@@ -1419,6 +1540,56 @@ async function userStats(env, userId) {
   };
 }
 
+// ---------------------------------------------------------------- payout review
+// Every payout a person has to move by hand anyway, so "review" is not extra work: it is the state
+// that says a human has not looked yet. It exists so the app can say so to the user instead of
+// showing a request that looks like it is being paid.
+//
+// The reasons are written for a person reading the admin queue. They are also what the user sees, so
+// each one has a plain sentence in `reviewLabel`.
+const REVIEW_REASONS = {
+  first_payout: ["أول سحبة على الحساب", "first payout on the account"],
+  large: ["المبلغ كبير", "large amount"],
+  new_account: ["الحساب لسه جديد", "new account"],
+  new_wallet: ["محفظة جديدة على الحساب", "wallet new to the account"],
+  flagged_account: ["الحساب عليه علامة", "account is flagged"],
+  frequent: ["سحوبات كتيرة في وقت قصير", "many payouts in a short time"],
+  weekly_cap: ["قرب سقف الأسبوع", "near the weekly ceiling"],
+};
+
+function reviewLabel(reason, lang = "ar") {
+  const row = REVIEW_REASONS[String(reason || "").trim()];
+  return row ? L(lang, row[0], row[1]) : "";
+}
+
+/** Decide whether this payout waits for a human. Returns an array of reason keys (empty = no wait). */
+async function reviewReasonsFor(env, user, stats, { amount, walletNorm }) {
+  const lim = limits(env);
+  const reasons = [];
+  if (!stats.withdrawals) reasons.push("first_payout");
+  if (amount >= lim.withdrawals.largePiasters) reasons.push("large");
+  const ageDays = (Date.now() - new Date(user.created_at || 0).getTime()) / 86400_000;
+  if (ageDays < lim.review.newAccountDays) reasons.push("new_account");
+  if (lim.review.flaggedAccount && String(user.status || "active") === "flagged") reasons.push("flagged_account");
+  if (lim.review.newWallet) {
+    // Only a wallet this account has already been paid on counts as known. The first payout is
+    // already reviewed for being the first; a changed wallet after that is the interesting one.
+    const known = await env.DB.prepare(
+      "SELECT id FROM withdrawals WHERE user_id=? AND status='paid' AND REPLACE(REPLACE(wallet,' ',''),'-','')=? LIMIT 1"
+    ).bind(user.id, walletNorm).first();
+    if (stats.withdrawals > 0 && !known) reasons.push("new_wallet");
+  }
+  const weekAgo = new Date(Date.now() - 7 * 86400_000).toISOString();
+  const week = await env.DB.prepare(
+    "SELECT COUNT(*) AS c FROM withdrawals WHERE user_id=? AND status<>'failed' AND created_at >= ?"
+  ).bind(user.id, weekAgo).first();
+  if ((week && week.c ? week.c : 0) + 1 >= lim.withdrawals.perWeek) reasons.push("frequent");
+  return reasons;
+}
+
+/** A stable, human-quotable reference. The user reads it back to us; we never ask for the row id. */
+const publicRef = (id) => `MK-${String(id).padStart(6, "0")}`;
+
 async function handleWithdraw(env, request, userId, lang = "ar") {
   await ensureSchema(env.DB);
   const u = await env.DB.prepare("SELECT * FROM users WHERE id=?").bind(userId).first();
@@ -1468,10 +1639,33 @@ async function handleWithdraw(env, request, userId, lang = "ar") {
   ).bind(walletNorm, userId).first();
   if (walletTaken) return back(L(lang, "رقم المحفظة ده مسجّل على حساب تاني. كل رقم محفظة لحساب واحد بس.", "That wallet is already on another account. One wallet per account."));
 
+  // Weekly ceiling: a count and a value, both from limits(). Checked after the daily rule so a
+  // second request in one day is still refused by the rule the user actually hit.
+  const lim = limits(env);
+  const weekAgo = new Date(Date.now() - 7 * 86400_000).toISOString();
+  const weekRow = await env.DB.prepare(
+    "SELECT COUNT(*) AS c, COALESCE(SUM(amount),0) AS s FROM withdrawals WHERE user_id=? AND status<>'failed' AND created_at >= ?"
+  ).bind(userId, weekAgo).first();
+  if ((weekRow && weekRow.c ? weekRow.c : 0) >= lim.withdrawals.perWeek)
+    return back(L(lang, `الحد ${lim.withdrawals.perWeek} سحبات في أي ٧ أيام. جرّب بعد كام يوم.`, `The limit is ${lim.withdrawals.perWeek} payouts in any 7 days. Try again in a few days.`));
+  if ((weekRow && weekRow.s ? weekRow.s : 0) + amount > lim.withdrawals.maxWeekPiasters)
+    return back(L(lang, `سقف السحب ${egp(lim.withdrawals.maxWeekPiasters)} جنيه في أي ٧ أيام.`, `The payout ceiling is ${egp(lim.withdrawals.maxWeekPiasters)} EGP in any 7 days.`));
+
+  // A payout that needs a human says so from the first screen. `review` is that state; `requested`
+  // means the checks let it through and it is waiting for the transfer, not for a decision.
+  const reasons = await reviewReasonsFor(env, u, stats, { amount, walletNorm });
+  const status = reasons.length ? "review" : "requested";
+  let wid = null;
   try {
-    await env.DB.prepare(
-      "INSERT INTO withdrawals(user_id,amount,method,wallet,status,created_at,full_name,proofs_opt_in,day) VALUES(?,?,?,?,'requested',?,?,?,?)"
-    ).bind(userId, amount, method, wallet, nowIso(), fullName, optIn, today).run();
+    const ins = await env.DB.prepare(
+      "INSERT INTO withdrawals(user_id,amount,method,wallet,status,created_at,full_name,proofs_opt_in,day,review_reason) VALUES(?,?,?,?,?,?,?,?,?,?)"
+    ).bind(userId, amount, method, wallet, status, nowIso(), fullName, optIn, today, reasons.join(",") || null).run();
+    wid = ins.meta.last_row_id;
+    if (wid) {
+      // The public reference is derived from the row id, so it is stable, unique and quotable.
+      await env.DB.prepare("UPDATE withdrawals SET public_ref=? WHERE id=?").bind(publicRef(wid), wid).run();
+      if (reasons.length) await logEvent(env, userId, "withdraw_review", { id: wid, reasons, amount, method });
+    }
   } catch (err) {
     // The unique index on (user_id, day) guards against two parallel requests both passing the
     // balance check. A double-tap deserves the rule the UI already states, not a 500.
@@ -1483,41 +1677,65 @@ async function handleWithdraw(env, request, userId, lang = "ar") {
   }
   await notify(env, userId, {
     kind: "withdraw",
-    title: "طلب سحب اتسجل",
-    body: `الطريقة: ${methodLabel(method, "ar")}. الحالة: مطلوب. هتلاقي رقم العملية هنا أول ما ندفع.`,
+    title: reasons.length ? "طلب سحب اتسجل وهو قيد المراجعة" : "طلب سحب اتسجل",
+    body: reasons.length
+      ? `الطريقة: ${methodLabel(method, "ar")}. المرجع: ${publicRef(wid)}. بنراجع الطلب وبنحوّل، وهتلاقي رقم العملية هنا أول ما ندفع.`
+      : `الطريقة: ${methodLabel(method, "ar")}. المرجع: ${publicRef(wid)}. هتلاقي رقم العملية هنا أول ما ندفع.`,
     href: "/withdraw",
   });
-  await logEvent(env, userId, "withdraw_request", { amount, method, optIn });
+  await logEvent(env, userId, "withdraw_request", { id: wid, ref: publicRef(wid), amount, method, optIn, status, reasons });
 
   return new Response(null, { status: 303, headers: { Location: "/withdraw?ok=1" } });
 }
 
 async function handleCpxPostback(env, request, url) {
-  // CPX sends: status, trans_id, user_id, amount_local, amount_usd, offer_id, hash, ip_click
+  // CPX sends: status, trans_id, user_id, amount_local, amount_usd, offer_id, hash, ip_click.
+  // Same rules as every other provider: a shared secret over the transaction, a real transaction id,
+  // a positive amount, and one door for the credit. Every refusal is written down with its reason.
   const p = url.searchParams;
   const status = p.get("status");
-  const transId = p.get("trans_id");
+  const transId = (p.get("trans_id") || "").trim();
   const userId = Number(p.get("user_id"));
   const amountLocal = Math.round(Number(p.get("amount_local") || "0") * 100);
   const hash = p.get("hash") || "";
+  const decide = (decision, extra) =>
+    logEvent(env, null, "cpx_postback_" + decision,
+      Object.assign({ transaction_id: transId || null, user_id: userId || null, amount_local: amountLocal || null }, extra || {}));
 
-  if (!transId || !userId || !env.CPX_SECURE_KEY) return json({ error: "bad_request" }, 400);
-
+  if (!env.CPX_SECURE_KEY) {
+    await decide("rejected", { reason: "not_configured" });
+    return json({ ok: false, error: "not_configured" }, 503);
+  }
+  if (!transId || !userId) {
+    await decide("rejected", { reason: "missing_ids" });
+    return json({ ok: false, error: "bad_request" }, 400);
+  }
   const expect = await sha256Hex(`${transId}-${userId}-${env.CPX_SECURE_KEY}`);
-  if (hash.toLowerCase() !== expect.toLowerCase()) return json({ error: "bad_hash" }, 403);
-  if (status !== "1") return json({ ok: true, ignored: "not_completed" });
-
-  const dupe = await env.DB.prepare("SELECT id FROM surveys WHERE provider_tx=?").bind(transId).first();
-  if (dupe) return json({ ok: true, duplicate: true });
-
-  await env.DB.batch([
-    env.DB.prepare("INSERT INTO surveys(user_id,provider,provider_tx,amount,created_at) VALUES(?,?,?,?,?)")
-      .bind(userId, "cpx", transId, amountLocal, nowIso()),
-    env.DB.prepare("INSERT INTO ledger(user_id,delta,kind,ref,created_at) VALUES(?,?,?,?,?)")
-      .bind(userId, amountLocal, "survey", transId, nowIso()),
-  ]);
-  await logEvent(env, userId, "survey_credited", { amountLocal, provider: "cpx" });
-  return json({ ok: true });
+  if (hash.toLowerCase() !== expect.toLowerCase()) {
+    await decide("rejected", { reason: "bad_hash" });
+    return json({ ok: false, error: "bad_hash" }, 403);
+  }
+  if (status !== "1") {
+    await decide("ignored", { reason: "not_completed" });
+    return json({ ok: true, ignored: "not_completed" });
+  }
+  const lim = limits(env);
+  if (!Number.isFinite(amountLocal) || amountLocal <= 0) {
+    await decide("rejected", { reason: "no_amount" });
+    return json({ ok: false, error: "no_amount" }, 400);
+  }
+  if (amountLocal > lim.surveys.maxPointsPerPostback * PIASTERS_PER_POINT) {
+    await env.DB.prepare("INSERT INTO tr_orphans(transaction_id,reward,partner_id,payload,reason,created_at) VALUES(?,?,?,?,?,?)")
+      .bind(transId, Math.round(amountLocal / PIASTERS_PER_POINT), null, url.toString().slice(0, 500), "cpx_over_cap", nowIso()).run();
+    await decide("rejected", { reason: "over_cap" });
+    return json({ ok: true, status: "over_cap", cap: lim.surveys.maxPointsPerPostback });
+  }
+  await ensureSchema(env.DB);
+  const result = await creditSurvey(env, userId, {
+    provider: "cpx", transactionId: transId, piasters: amountLocal, method: "cpx_sha256",
+  });
+  await decide(result.credited ? "credited" : (result.duplicate ? "duplicate" : "refused"), { reason: result.reason || null });
+  return json({ ok: true, status: result.credited ? "credited" : (result.duplicate ? "duplicate" : "refused") });
 }
 
 async function handleAdmin(env, request, url) {
@@ -1530,91 +1748,171 @@ async function handleAdmin(env, request, url) {
   if (!env.ADMIN_TOKEN || token !== env.ADMIN_TOKEN) return html(shell("لوحة الإدارة", `<div class="card">مش مسموح.</div>`), 403);
   if (qsToken) return new Response(null, { status: 303, headers: { Location: "/admin", "Set-Cookie": `mk_admin=${encodeURIComponent(qsToken)}; Path=/admin; HttpOnly; Secure; SameSite=Strict; Max-Age=43200` } });
 
+  await ensureSchema(env.DB);
+
   if (request.method === "POST") {
     const form = await request.formData();
     const id = Number(form.get("id"));
     const action = String(form.get("action"));
     const paidRef = String(form.get("paid_ref") || "").trim();
     const reason = String(form.get("reason") || "").trim();
+    const now = nowIso();
+    const w = await env.DB.prepare("SELECT * FROM withdrawals WHERE id=?").bind(id).first();
+    if (!w) return new Response(null, { status: 303, headers: { Location: "/admin?err=notfound" } });
+    // Every decision is written twice on purpose: a row a person can read back, and an event the
+    // watcher counts. A payout panel that only changes a status is a panel nobody can audit.
+    const record = async (act, note) => {
+      await env.DB.prepare("INSERT INTO withdrawal_reviews(withdrawal_id,action,note,actor,created_at) VALUES(?,?,?,?,?)")
+        .bind(id, act, note || null, "admin", now).run();
+      await logEvent(env, w.user_id, "withdraw_" + act, { id, ref: w.public_ref || null, note: note || null, amount: w.amount });
+    };
+
     if (action === "approve") {
+      // Review -> approved. No money moves here: approving says a human looked, paying says money
+      // left. Keeping them apart is what stops an approval click from being mistaken for a transfer.
+      await env.DB.prepare(
+        "UPDATE withdrawals SET status='approved', reviewed_at=?, reviewed_by=? WHERE id=? AND status IN ('review','requested','pending')"
+      ).bind(now, "admin", id).run();
+      await record("approved", reason || null);
+      await notify(env, w.user_id, {
+        kind: "withdraw",
+        title: "سحبك اتوافق عليه",
+        body: `المرجع: ${w.public_ref || id}. جاري التحويل، وهتلاقي رقم العملية هنا أول ما يتم.`,
+        href: "/withdraw",
+      });
+    } else if (action === "pay") {
       if (!paidRef) return new Response(null, { status: 303, headers: { Location: "/admin?err=ref" } });
-      const now = nowIso();
       // The payout leaves the account the moment it is paid, so the ledger records it: one row,
-      // delta = -amount, kind 'withdraw', in the same batch as the status change. Without this the
-      // balance never falls, available comes back in full after a payout, outstanding overstates the
-      // liability, and a later reversal claws back from money that has already been sent.
-      // The ref is keyed on the withdrawal id, not on the human-typed reference, so it is stable if
-      // someone corrects a reference later, and the partial unique index on (ref) where kind='withdraw'
-      // makes the insert idempotent: a second click changes no status and adds no row.
+      // delta = -amount, kind 'withdraw', in the same batch as the status change. The partial unique
+      // index on (ref) where kind='withdraw' makes the insert idempotent, so a second click changes
+      // no status and adds no row. Only an approved payout can be paid: `pay` on a request nobody
+      // approved would skip the review this whole state exists for.
       await env.DB.batch([
-        env.DB.prepare("UPDATE withdrawals SET status='paid', decided_at=?, paid_ref=? WHERE id=? AND status IN ('requested','pending')")
+        env.DB.prepare("UPDATE withdrawals SET status='paid', decided_at=?, paid_ref=? WHERE id=? AND status='approved'")
           .bind(now, paidRef, id),
         env.DB.prepare(
           "INSERT OR IGNORE INTO ledger(user_id,delta,kind,ref,created_at) " +
           "SELECT user_id,-amount,'withdraw',?,? FROM withdrawals WHERE id=? AND status='paid'"
         ).bind("wd:" + id, now, id),
       ]);
-      const w = await env.DB.prepare("SELECT * FROM withdrawals WHERE id=?").bind(id).first();
-      if (w) await notify(env, w.user_id, {
-        kind: "withdraw",
-        title: "سحبك اتدفع",
-        body: `الطريقة: ${methodLabel(w.method, "ar")} · رقم العملية: ${paidRef}`,
-        href: "/withdraw",
-      });
-      await logEvent(env, null, "withdraw_paid", { id, ref: paidRef });
+      const after = await env.DB.prepare("SELECT status FROM withdrawals WHERE id=?").bind(id).first();
+      if (after && after.status === "paid") {
+        await record("paid", paidRef);
+        await notify(env, w.user_id, {
+          kind: "withdraw",
+          title: "سحبك اتدفع",
+          body: `الطريقة: ${methodLabel(w.method, "ar")} · المرجع: ${w.public_ref || id} · رقم العملية: ${paidRef}`,
+          href: "/withdraw",
+        });
+      }
     } else if (action === "fail") {
-      await env.DB.prepare("UPDATE withdrawals SET status='failed', decided_at=?, fail_reason=? WHERE id=? AND status IN ('requested','pending')")
-        .bind(nowIso(), reason || "مرفوض", id).run();
-      const w = await env.DB.prepare("SELECT * FROM withdrawals WHERE id=?").bind(id).first();
-      if (w) await notify(env, w.user_id, {
+      await env.DB.prepare(
+        "UPDATE withdrawals SET status='failed', decided_at=?, fail_reason=? WHERE id=? AND status IN ('review','requested','pending','approved')"
+      ).bind(now, reason || "مرفوض", id).run();
+      await record("failed", reason || null);
+      await notify(env, w.user_id, {
         kind: "withdraw",
         title: "طلب سحبك ما اتنفذش",
         body: reason ? `السبب: ${reason}. رصيدك رجع زي ما كان.` : "رصيدك رجع زي ما كان. كلّمنا لو في حاجة مش واضحة.",
         href: "/withdraw",
       });
-      await logEvent(env, null, "withdraw_failed", { id, reason });
     }
     return new Response(null, { status: 303, headers: { Location: "/admin" } });
   }
 
-  const rows = await env.DB.prepare(
-    `SELECT w.*, u.email, u.phone, u.created_at AS user_created
+  const openRows = await env.DB.prepare(
+    `SELECT w.*, u.email, u.phone, u.created_at AS user_created, u.status AS user_status
      FROM withdrawals w JOIN users u ON u.id=w.user_id
-     WHERE w.status IN ('requested','pending') ORDER BY w.created_at ASC LIMIT 100`
+     WHERE w.status IN ('review','requested','pending','approved') ORDER BY w.created_at ASC LIMIT 100`
   ).all();
   const paidRows = await env.DB.prepare(
     `SELECT w.*, u.email FROM withdrawals w JOIN users u ON u.id=w.user_id
      WHERE w.status='paid' ORDER BY w.decided_at DESC LIMIT 10`
   ).all();
+  // What the guards refused, so a refusal is a thing a person can see and act on, not a silent 429.
+  const refused = await env.DB.prepare(
+    `SELECT name, meta, created_at FROM events
+     WHERE name IN ('signup_refused','referral_flagged','referral_skipped','credit_refused','withdraw_review')
+     ORDER BY id DESC LIMIT 30`
+  ).all();
 
-  const list = (rows.results || []).map((w) => `
-    <div class="card" style="margin-bottom:12px">
+  const reviewList = (openRows.results || []).filter((w) => w.status === "review").map((w) => {
+    const reasons = String(w.review_reason || "").split(",").filter(Boolean);
+    return `
+    <div class="card" style="margin-bottom:12px;border-inline-start:4px solid #B23A3A">
       <div class="row"><span>${w.full_name || "—"}<br><span class="muted" style="font-size:12px" dir="ltr">${w.email}</span></span><b>${egp(w.amount)} جنيه</b></div>
+      <div class="row"><span>المرجع</span><b dir="ltr">${w.public_ref || "MK-" + String(w.id).padStart(6, "0")}</b></div>
+      <div class="row"><span>السبب</span><b>${reasons.map((r) => reviewLabel(r, "ar") || r).join(" · ") || "—"}</b></div>
       <div class="row"><span>الطريقة</span><b>${methodLabel(w.method, "ar")}</b></div>
       <div class="row"><span>المحفظة</span><b dir="ltr">${w.wallet}</b></div>
       <div class="row"><span>إثبات علني</span><b>${w.proofs_opt_in ? "موافق" : "لأ"}</b></div>
-      <div class="row"><span>الحساب من</span><b>${arDate(w.user_created)}</b></div>
+      <div class="row"><span>الحساب من</span><b>${arDate(w.user_created)} · ${w.user_status || "active"}</b></div>
+      <form method="post" action="/admin" style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap">
+        <input type="hidden" name="id" value="${w.id}">
+        <button name="action" value="approve" style="width:auto;padding:10px 14px">موافقة (مش دفع)</button>
+      </form>
+      <form method="post" action="/admin" style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap">
+        <input type="hidden" name="id" value="${w.id}">
+        <input name="reason" placeholder="سبب الرفض" style="flex:1 1 130px">
+        <button name="action" value="fail" style="width:auto;padding:10px 14px;background:#B23A3A">رفض</button>
+      </form>
+    </div>`;
+  }).join("") || `<div class="card">مفيش طلبات مستنية مراجعة.</div>`;
+
+  const approvedList = (openRows.results || []).filter((w) => w.status === "approved").map((w) => `
+    <div class="card" style="margin-bottom:12px">
+      <div class="row"><span>${w.full_name || "—"}<br><span class="muted" style="font-size:12px" dir="ltr">${w.email}</span></span><b>${egp(w.amount)} جنيه</b></div>
+      <div class="row"><span>المرجع</span><b dir="ltr">${w.public_ref || "MK-" + String(w.id).padStart(6, "0")}</b></div>
+      <div class="row"><span>المحفظة</span><b dir="ltr">${w.wallet}</b></div>
       <form method="post" action="/admin" style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap">
         <input type="hidden" name="id" value="${w.id}">
         <input name="paid_ref" placeholder="رقم عملية التحويل" style="flex:1 1 130px">
-        <button name="action" value="approve" style="width:auto;padding:10px 14px">تم الدفع</button>
+        <button name="action" value="pay" style="width:auto;padding:10px 14px">تم الدفع</button>
       </form>
       <form method="post" action="/admin" style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap">
         <input type="hidden" name="id" value="${w.id}">
         <input name="reason" placeholder="سبب الفشل" style="flex:1 1 130px">
         <button name="action" value="fail" style="width:auto;padding:10px 14px;background:#B23A3A">فشل</button>
       </form>
-    </div>`).join("") || `<div class="card">مفيش طلبات معلقة.</div>`;
+    </div>`).join("") || `<div class="card">مفيش مدفوعات موافق عليها مستنية التحويل.</div>`;
+
+  const plainList = (openRows.results || []).filter((w) => w.status === "requested" || w.status === "pending").map((w) => `
+    <div class="card" style="margin-bottom:12px">
+      <div class="row"><span>${w.full_name || "—"}<br><span class="muted" style="font-size:12px" dir="ltr">${w.email}</span></span><b>${egp(w.amount)} جنيه</b></div>
+      <div class="row"><span>المرجع</span><b dir="ltr">${w.public_ref || "MK-" + String(w.id).padStart(6, "0")}</b></div>
+      <div class="row"><span>المحفظة</span><b dir="ltr">${w.wallet}</b></div>
+      <div class="row"><span>إثبات علني</span><b>${w.proofs_opt_in ? "موافق" : "لأ"}</b></div>
+      <form method="post" action="/admin" style="display:flex;gap:8px;margin-top:12px;flex-wrap:wrap">
+        <input type="hidden" name="id" value="${w.id}">
+        <button name="action" value="approve" style="width:auto;padding:10px 14px">موافقة (مش دفع)</button>
+      </form>
+      <form method="post" action="/admin" style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap">
+        <input type="hidden" name="id" value="${w.id}">
+        <input name="reason" placeholder="سبب الفشل" style="flex:1 1 130px">
+        <button name="action" value="fail" style="width:auto;padding:10px 14px;background:#B23A3A">فشل</button>
+      </form>
+    </div>`).join("") || `<div class="card">مفيش طلبات مستنية تحويل.</div>`;
 
   const paidList = (paidRows.results || []).map((w) => `<div class="row">
-      <span>${w.full_name || w.email}<br><span class="muted" style="font-size:12px">${arDate(w.decided_at || w.created_at)}</span></span>
+      <span>${w.full_name || w.email}<br><span class="muted" style="font-size:12px">${arDate(w.decided_at || w.created_at)} · ${w.public_ref || ""}</span></span>
       <b>${egp(w.amount)} جنيه <span class="muted" dir="ltr" style="font-size:11px">${w.paid_ref || ""}</span></b></div>`).join("") || `<p class="muted">مفيش مدفوعات.</p>`;
+
+  const refusedList = (refused.results || []).map((e) => {
+    let meta = {};
+    try { meta = JSON.parse(e.meta || "{}"); } catch (_) {}
+    const bits = ["reason", "signal", "net_class", "cap", "on_device", "from_ip", "provider", "transaction_id"]
+      .filter((k) => meta[k] !== undefined && meta[k] !== null)
+      .map((k) => `${k}=${meta[k]}`).join(" · ");
+    return `<div class="row"><span>${e.name}<br><span class="muted" style="font-size:11px" dir="ltr">${bits || "—"}</span></span>
+      <span class="muted" style="font-size:11px">${arDate(e.created_at)}</span></div>`;
+  }).join("") || `<p class="muted">مفيش رفض مسجل.</p>`;
 
   const counts = await env.DB.prepare(
     `SELECT (SELECT COUNT(*) FROM users WHERE COALESCE(status,'active')<>'qa') AS users,
             (SELECT COUNT(*) FROM users WHERE email_verified=1 AND COALESCE(status,'active')<>'qa') AS verified,
             (SELECT COUNT(*) FROM surveys) AS surveys,
-            (SELECT COUNT(*) FROM withdrawals WHERE status IN ('requested','pending')) AS pending,
+            (SELECT COUNT(*) FROM withdrawals WHERE status IN ('review','requested','pending','approved')) AS pending,
+            (SELECT COUNT(*) FROM withdrawals WHERE status='review') AS reviewing,
             (SELECT COALESCE(SUM(amount),0) FROM withdrawals WHERE status='paid') AS paid_sum,
             (SELECT COALESCE(SUM(delta),0) FROM ledger) AS outstanding`
   ).first();
@@ -1624,13 +1922,18 @@ async function handleAdmin(env, request, url) {
       <div class="row"><span>حسابات</span><b>${counts.users}</b></div>
       <div class="row"><span>مؤكدة</span><b>${counts.verified}</b></div>
       <div class="row"><span>استبيانات مكتملة</span><b>${counts.surveys}</b></div>
-      <div class="row"><span>سحوبات معلقة</span><b>${counts.pending}</b></div>
+      <div class="row"><span>مستنية مراجعة</span><b>${counts.reviewing}</b></div>
+      <div class="row"><span>سحوبات مفتوحة</span><b>${counts.pending}</b></div>
       <div class="row"><span>إجمالي المدفوع</span><b>${egp(counts.paid_sum)} جنيه</b></div>
       <div class="row"><span>نقاط مفتوحة على المنصة</span><b>${num(pts(counts.outstanding))} نقطة (${egp(counts.outstanding)} جنيه)</b></div>
     </div>
-    <h2 style="font-size:18px;margin:16px 0 10px">طلبات سحب</h2>${list}
+    <h2 style="font-size:18px;margin:16px 0 10px">مراجعة السحب</h2>${reviewList}
+    <h2 style="font-size:18px;margin:16px 0 10px">اتوافق عليه — مستني التحويل</h2>${approvedList}
+    <h2 style="font-size:18px;margin:16px 0 10px">طلبات مستنية تحويل</h2>${plainList}
     <h2 style="font-size:18px;margin:16px 0 10px">آخر مدفوعات</h2>
-    <div class="card">${paidList}</div>`));
+    <div class="card">${paidList}</div>
+    <h2 style="font-size:18px;margin:16px 0 10px">رفض مسجل (تسجيل / إحالة / إثبات)</h2>
+    <div class="card">${refusedList}</div>`));
 }
 
 
@@ -1714,10 +2017,16 @@ function withdrawPage(stats, list, msg = "", ok = false, lang = "ar") {
   const net = Math.max(0, available - fee);
   const open = stats.payoutsOpen;
   const canRequest = open && available >= min;
-  const rows = (list || []).map((w) => `<div class="row">
+  const rows = (list || []).map((w) => {
+    const ref = w.public_ref || (w.id ? `MK-${String(w.id).padStart(6, "0")}` : "");
+    const why = w.status === "review"
+      ? String(w.review_reason || "").split(",").filter(Boolean).map((r) => reviewLabel(r, lang)).filter(Boolean).join(" · ")
+      : "";
+    return `<div class="row">
       <span>${egp(w.amount)} ${L(lang, "جنيه", "EGP")} · ${methodLabel(w.method, lang)}
-        <br><span class="muted" style="font-size:12px">${arDate(w.created_at, lang)}${w.paid_ref ? ` · ${L(lang, "رقم العملية", "Ref")}: <span dir="ltr">${w.paid_ref}</span>` : ""}${w.status === "failed" && w.fail_reason ? ` · ${w.fail_reason}` : ""}</span></span>
-      <span>${statusPill(w.status, lang)}</span></div>`).join("");
+        <br><span class="muted" style="font-size:12px">${arDate(w.created_at, lang)}${ref ? ` · ${L(lang, "المرجع", "Ref")}: <span dir="ltr">${ref}</span>` : ""}${w.paid_ref ? ` · ${L(lang, "رقم العملية", "Ref")}: <span dir="ltr">${w.paid_ref}</span>` : ""}${w.status === "failed" && w.fail_reason ? ` · ${w.fail_reason}` : ""}${why ? `<br>${L(lang, "بنراجع:", "Reviewing:")} ${why}` : ""}</span></span>
+      <span>${statusPill(w.status, lang)}</span></div>`;
+  }).join("");
   return shell(L(lang, "السحب · MintKash", "Withdraw · MintKash"), `
   ${nav("withdraw", lang)}
   <div class="card">
@@ -2075,10 +2384,14 @@ function wallAllowed(env, user) {
   return list.includes(String(user.email || "").toLowerCase()) || list.includes(String(user.id));
 }
 
-async function wallPage(env, userId, lang = "ar") {
+async function wallPage(env, userId, lang = "ar", request = null) {
   const transactionId = crypto.randomUUID();
-  await env.DB.prepare("INSERT INTO tr_sessions(transaction_id,user_id,created_at) VALUES(?,?,?)")
-    .bind(transactionId, userId, nowIso()).run();
+  // The network the person is actually on is recorded here, at the moment they open the wall. The
+  // completion callback arrives from the provider's servers, so its address says nothing about the
+  // person; this row is the only honest place to ask "was this a phone line or a rented machine?".
+  const net = netFacts(request);
+  await env.DB.prepare("INSERT INTO tr_sessions(transaction_id,user_id,created_at,ip,asn,country,net_class) VALUES(?,?,?,?,?,?,?)")
+    .bind(transactionId, userId, nowIso(), net.ip || null, net.asn, net.country, net.cls).run();
   const entry = await trEntryUrl(env, userId, transactionId);
   // A bare document: no app shell, no max-width column, nothing that can squeeze the wall.
   return new Response(`<!DOCTYPE html>
@@ -2146,13 +2459,65 @@ async function hmacHex(alg, secret, msg) {
   return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-async function creditSurvey(env, userId, provider, transactionId, points) {
-  const piasters = ptsToPiasters(points);
+// ---------------------------------------------------------------- network facts
+// ASNs are the network fact Cloudflare gives us for free, and they answer one question: is this
+// request from a phone or a home line, or from a rented machine? The lists live here, in one place.
+// Egypt's mobile operators and the national fixed-line ISP are named separately so a real Egyptian
+// user is never caught by a hosting range that happens to be large. The country list is not used to
+// refuse anyone: an Egyptian user travelling is still a real user.
+const NETWORK = {
+  egyptCarrier: new Set([8452, 24863, 36935, 36992, 5536, 15475]),
+  datacenter: new Set([16509, 15169, 8075, 14061, 16276, 24940, 63949, 20473, 51167, 31898, 60068, 62240, 174, 209, 3257]),
+  vpn: new Set([9009, 212238, 136787, 42962, 206092, 397373]),
+};
+
+function netFacts(request) {
+  const cf = (request && request.cf) || {};
+  const asn = Number(cf.asn || 0) || null;
+  const org = String(cf.asOrganization || "").slice(0, 120) || null;
+  const country = String(cf.country || "").slice(0, 2) || null;
+  const ip = (request.headers.get("CF-Connecting-IP") || "").slice(0, 64);
+  let cls = "unknown";
+  if (asn && NETWORK.egyptCarrier.has(asn)) cls = "egypt_carrier";
+  else if (asn && NETWORK.vpn.has(asn)) cls = "vpn";
+  else if (asn && NETWORK.datacenter.has(asn)) cls = "datacenter";
+  return { asn, org, country, ip, cls };
+}
+
+/** Would this class of network be refused for earning, when the block is turned on? */
+function networkBlocked(env, cls) {
+  const lim = limits(env);
+  return !!(lim.network.block && lim.network.blockClasses.includes(String(cls || "")));
+}
+
+// ---------------------------------------------------------------- the one door money comes in
+// Every completion is credited here and nowhere else. The caller has to bring a proof: which
+// provider, which transaction id, and how the request was authenticated. No proof, no points — and
+// the refusal is written down, because an unexplained credit is a payout nobody can justify later.
+async function creditSurvey(env, userId, proof) {
+  const provider = String((proof && proof.provider) || "").trim();
+  const transactionId = String((proof && proof.transactionId) || "").trim();
+  const method = String((proof && proof.method) || "").trim();
+  const points = Number((proof && proof.points) || 0);
+  // Money is piasters everywhere in this file, so a provider that already speaks piasters (CPX sends
+  // amount_local) hands them over as they are. A provider that speaks points is converted once, here.
+  const givenPiasters = Number(proof && proof.piasters);
+  const piasters = Number.isFinite(givenPiasters) && givenPiasters > 0 ? Math.round(givenPiasters) : ptsToPiasters(points);
+  const refuse = async (reason, extra) => {
+    await logEvent(env, userId || null, "credit_refused", {
+      provider: provider || null, transaction_id: transactionId || null, method: method || null,
+      points: points || null, piasters: piasters || null, reason, ...(extra || {}),
+    });
+    return { credited: false, refused: true, reason };
+  };
+  if (!provider || !transactionId || !method) return refuse("no_proof");
+  if (!Number.isFinite(piasters) || piasters <= 0) return refuse("no_points");
   // A banned account does not earn. Silently crediting it would look like the ban was handled.
   const who = await env.DB.prepare("SELECT status FROM users WHERE id=?").bind(userId).first();
-  if (who && String(who.status || "active") === "banned") {
+  if (!who) return refuse("no_account");
+  if (String(who.status || "active") === "banned") {
     await logEvent(env, userId, "credit_blocked", { provider, transaction_id: transactionId, points, reason: "banned" });
-    return { credited: false, duplicate: false, blocked: true };
+    return { credited: false, duplicate: false, blocked: true, reason: "banned" };
   }
   const dupe = await env.DB.prepare("SELECT id FROM surveys WHERE provider_tx=?").bind(transactionId).first();
   if (dupe) return { credited: false, duplicate: true };
@@ -2162,7 +2527,7 @@ async function creditSurvey(env, userId, provider, transactionId, points) {
     env.DB.prepare("INSERT INTO ledger(user_id,delta,kind,ref,created_at) VALUES(?,?,?,?,?)")
       .bind(userId, piasters, "survey", transactionId, nowIso()),
   ]);
-  await logEvent(env, userId, "survey_credited", { provider, points, piasters, transactionId });
+  await logEvent(env, userId, "survey_credited", { provider, points, piasters, transactionId, method });
   await creditReferralIfFirst(env, userId);
   return { credited: true, duplicate: false, points, piasters };
 }
@@ -2212,6 +2577,10 @@ async function handleHealth(env) {
     db: { ok: false, ms: null },
   };
   try {
+    // Health is often the first request a fresh database ever sees, so it creates the schema before
+    // reading it. Without this it answered 503 "no such table: events" on a brand-new database and
+    // looked like an outage that was really an empty table list.
+    await ensureSchema(env.DB);
     await env.DB.prepare("SELECT 1 AS x").first();
     out.db.ok = true;
     out.db.ms = Date.now() - started;
@@ -2237,11 +2606,29 @@ async function handleHealth(env) {
       }
       out.tr24h = tally;
     } catch (_) {}
-    // The postback ceilings, so a test can prove the guards instead of guessing at them.
+    // The ceilings and the other limits, so a test can prove the guards against the numbers the code
+    // actually reads instead of against numbers typed into the test.
+    const lim = limits(env);
     out.trCaps = {
-      maxPoints: Number(env.TR_MAX_POINTS || 6000),
-      dailyPoints: Number(env.TR_DAILY_POINTS_CAP || 20000),
+      maxPoints: lim.surveys.maxPointsPerPostback,
+      dailyPoints: lim.surveys.maxPointsPerDay,
+      hourlyCount: lim.surveys.maxPerHour,
     };
+    out.limits = lim;
+    // The network picture, so turning the block on is a decision with numbers behind it: how many
+    // wall sessions came from a hosting or VPN network in the last seven days, and how many of those
+    // would have been refused.
+    try {
+      const since = new Date(Date.now() - 7 * 86400_000).toISOString();
+      const r = await env.DB.prepare(
+        "SELECT COALESCE(net_class,'unknown') AS cls, COUNT(*) AS c FROM tr_sessions WHERE created_at >= ? GROUP BY cls"
+      ).bind(since).all();
+      const byClass = {};
+      let total = 0;
+      for (const row of (r.results || [])) { byClass[row.cls] = row.c; total += row.c; }
+      const wouldBlock = lim.network.blockClasses.reduce((n, c) => n + (byClass[c] || 0), 0);
+      out.network = { windowDays: 7, sessions: total, byClass, wouldBlock, block: lim.network.block };
+    } catch (_) {}
     out.ok = true;
   } catch (err) {
     out.db.error = String((err && err.message) || err);
@@ -2371,9 +2758,22 @@ async function handleTrPostback(env, request, url) {
     await decide("rejected", { reason: "bad_hash", variant: check.variant });
     return json({ ok: false, error: "bad_hash", variant: check.variant }, 403);
   }
+  // An optional second lock: when the network publishes the addresses it calls from, only those
+  // addresses may credit. Empty means "not configured", not "allow everyone and pretend".
+  const allowedIps = String(env.TR_ALLOWED_IPS || "").split(",").map((x) => x.trim()).filter(Boolean);
+  if (allowedIps.length) {
+    const from = String(request.headers.get("CF-Connecting-IP") || "").trim();
+    if (!allowedIps.includes(from)) {
+      await decide("rejected", { reason: "ip_not_allowed", from: from || null });
+      return json({ ok: false, error: "ip_not_allowed" }, 403);
+    }
+  }
+  // A debug call is TheoremReach's own test traffic. It must never credit, and it must not be filed
+  // as "handled" either: the whole point of counting refusals is that a week with debug traffic and
+  // no credits reads as refusals, not as silence.
   if (isDebug) {
-    await decide("debug");
-    return json({ ok: true, ignored: "debug" });
+    await decide("rejected", { reason: "debug" });
+    return json({ ok: true, status: "rejected", reason: "debug" });
   }
   if (!transactionId) {
     // No id means we cannot credit or dedupe it, but it must not vanish: record it so
@@ -2396,10 +2796,10 @@ async function handleTrPostback(env, request, url) {
   // human and never credit it. The per-postback ceiling is the largest single survey the product
   // advertises (6,000 points = 180 EGP): a cap below what we promise would refuse a real user's real
   // completion and blame them for it. The anti-abuse work is the signature check and the per-user
-  // daily cap, not this number. Both ceilings reject rather than clamp, because a clamped credit is a
-  // number nobody can explain afterwards. TR_MAX_POINTS / TR_DAILY_POINTS_CAP override them, and
-  // staging raises both so the suite can fund an account without fighting the guards.
-  const maxPoints = Number(env.TR_MAX_POINTS || 6000);
+  // ceilings, not this number. Every ceiling rejects rather than clamps, because a clamped credit is
+  // a number nobody can explain afterwards. All four numbers come from limits().
+  const lim = limits(env);
+  const maxPoints = lim.surveys.maxPointsPerPostback;
   if (Number.isFinite(maxPoints) && maxPoints > 0 && reward > maxPoints) {
     await env.DB.prepare("INSERT INTO tr_orphans(transaction_id,reward,partner_id,payload,reason,created_at) VALUES(?,?,?,?,?,?)")
       .bind(transactionId, reward, partnerId || null, url.toString().slice(0, 500), "over_cap", nowIso()).run();
@@ -2428,25 +2828,49 @@ async function handleTrPostback(env, request, url) {
     return json({ ok: true, status: "orphan_queued", points: reward });
   }
 
-  // Per-user daily ceiling, same rule: reject and log, never clamp.
-  const dailyCap = Number(env.TR_DAILY_POINTS_CAP || 20000);
-  if (Number.isFinite(dailyCap) && dailyCap > 0) {
-    const since = new Date(Date.now() - 24 * 3600_000).toISOString();
-    const got = await env.DB.prepare("SELECT COALESCE(SUM(amount),0) AS s FROM surveys WHERE user_id=? AND created_at >= ?")
-      .bind(creditUser, since).first();
-    const pointsToday = Math.round(Number((got && got.s) || 0) / PIASTERS_PER_POINT);
-    if (pointsToday + reward > dailyCap) {
-      await env.DB.prepare("INSERT INTO tr_orphans(transaction_id,reward,partner_id,payload,reason,created_at) VALUES(?,?,?,?,?,?)")
-        .bind(transactionId, reward, partnerId || null, url.toString().slice(0, 500), "over_daily_cap", nowIso()).run();
-      await decide("over_daily_cap", { user_id: creditUser, points_today: pointsToday, cap: dailyCap });
-      return json({ ok: true, status: "over_daily_cap", points: reward, cap: dailyCap });
-    }
+  // Per-user ceilings: completions per hour, points per hour, points per day. Reject and log, never
+  // clamp. A person who genuinely answers this many surveys in an hour is a person to look at, not a
+  // person to silently pay less than they earned.
+  const hourAgo = new Date(Date.now() - 3600_000).toISOString();
+  const dayAgo = new Date(Date.now() - 24 * 3600_000).toISOString();
+  const hourRow = await env.DB.prepare(
+    "SELECT COUNT(*) AS c FROM surveys WHERE user_id=? AND created_at >= ?"
+  ).bind(creditUser, hourAgo).first();
+  const dayRow = await env.DB.prepare(
+    "SELECT COALESCE(SUM(amount),0) AS s FROM surveys WHERE user_id=? AND created_at >= ?"
+  ).bind(creditUser, dayAgo).first();
+  const perHour = Number((hourRow && hourRow.c) || 0);
+  const pointsToday = Math.round(Number((dayRow && dayRow.s) || 0) / PIASTERS_PER_POINT);
+  const park = async (reason, extra) => {
+    await env.DB.prepare("INSERT INTO tr_orphans(transaction_id,reward,partner_id,payload,reason,created_at) VALUES(?,?,?,?,?,?)")
+      .bind(transactionId, reward, partnerId || null, url.toString().slice(0, 500), reason, nowIso()).run();
+    await decide(reason, { user_id: creditUser, ...(extra || {}) });
+  };
+  if (perHour >= lim.surveys.maxPerHour) {
+    await park("over_hourly_count", { per_hour: perHour, cap: lim.surveys.maxPerHour });
+    return json({ ok: true, status: "over_hourly_count", points: reward, cap: lim.surveys.maxPerHour });
+  }
+  if (pointsToday + reward > lim.surveys.maxPointsPerDay) {
+    await park("over_daily_cap", { points_today: pointsToday, cap: lim.surveys.maxPointsPerDay });
+    return json({ ok: true, status: "over_daily_cap", points: reward, cap: lim.surveys.maxPointsPerDay });
+  }
+
+  // The network the person actually answered from, recorded when they opened the wall. A completion
+  // callback always arrives from the provider's own servers, so the callback's address says nothing
+  // about the person; this row does. Blocking is off unless NETWORK_BLOCK=1, and every refusal is
+  // parked with its class so the effect can be counted before anyone turns it on.
+  const sessionNet = session ? String(session.net_class || "unknown") : "unknown";
+  if (session && networkBlocked(env, sessionNet)) {
+    await park("network_blocked", { net_class: sessionNet, asn: session.asn || null });
+    return json({ ok: true, status: "network_blocked", points: reward, net_class: sessionNet });
   }
 
   try { console.log("tr_credit " + JSON.stringify({ uid: creditUser, tx: transactionId, reward, unmatched })); } catch (_) {}
   let result;
   try {
-    result = await creditSurvey(env, creditUser, "theoremreach", transactionId, reward);
+    result = await creditSurvey(env, creditUser, {
+      provider: "theoremreach", transactionId, points: reward, method: "hmac_sha1:" + check.variant,
+    });
   } catch (err) {
     // Two identical calls landing together: the UNIQUE index stopped the second credit, so answer
     // the way a retry expects instead of a 500.
@@ -2534,7 +2958,7 @@ async function apiHandler(env, request, url, path) {
   }
 
   if (path === "/api/v1/withdrawals") {
-    const rows = await env.DB.prepare("SELECT id,amount,method,status,created_at,paid_ref FROM withdrawals WHERE user_id=? ORDER BY id DESC LIMIT 20").bind(userId).all();
+    const rows = await env.DB.prepare("SELECT id,amount,method,status,created_at,paid_ref,public_ref,review_reason FROM withdrawals WHERE user_id=? ORDER BY id DESC LIMIT 20").bind(userId).all();
     const stats = await userStats(env, userId);
     return json({ payoutsOpen: payoutsOpen(env), min: (stats.withdrawals || 0) === 0 ? MIN_FIRST_WITHDRAW : MIN_NEXT_WITHDRAW, monthlyCap: MONTHLY_CAP_PIASTERS, requests: rows.results || [], pending: stats.pending });
   }
@@ -2705,7 +3129,7 @@ async function handle(request, env, ctx) {
     const allowed = wallAllowed(env, wallUser);
     if (path === "/offers/wall") {
       if (!allowed) return new Response(null, { status: 303, headers: { Location: "/offers" } });
-      return await wallPage(env, userId, lang);   // returns a full Response of its own
+      return await wallPage(env, userId, lang, request);   // returns a full Response of its own
     }
     return html(offersWallPage(Object.assign({}, await userStats(env, userId), { wallOpen: allowed }), lang));
   }

@@ -174,12 +174,20 @@ async function balance(u) {
   return r.json || {};
 }
 
-/** Mark a payout paid the way a human does in /admin: the same form, the same header. */
+/** Mark a payout paid the way a human does in /admin: approve first, then pay with a reference.
+ *  The two steps are separate on purpose - approving says a person looked, paying says money left -
+ *  so a test that jumps straight to "paid" would be testing a path the panel does not offer. */
 async function adminApprove(id, ref) {
+  const a = await req("POST", "/admin", {
+    form: true,
+    headers: { "x-admin-token": ADMIN_TOKEN },
+    body: { action: "approve", id: String(id) },
+  });
+  if (a.status !== 303) return a;
   return req("POST", "/admin", {
     form: true,
     headers: { "x-admin-token": ADMIN_TOKEN },
-    body: { action: "approve", id: String(id), paid_ref: ref },
+    body: { action: "pay", id: String(id), paid_ref: ref },
   });
 }
 
@@ -427,8 +435,14 @@ async function main() {
 
   const list = await req("GET", "/api/v1/withdrawals", { jar: a.jar });
   const rows = (list.json && list.json.requests) || [];
-  check("the request is recorded as requested", rows.length === 1 && rows[0].status === "requested" && rows[0].amount === MIN_FIRST_WITHDRAW,
+  // A first payout is always reviewed before any transfer. `requested` is the older name for the
+  // same waiting state; either one means the money has not moved.
+  check("the request is recorded and waiting for a human",
+    rows.length === 1 && ["review", "requested"].includes(rows[0].status) && rows[0].amount === MIN_FIRST_WITHDRAW,
     JSON.stringify(rows));
+  check("and it carries a reference the user can quote", /^MK-\d{6}$/.test(String(rows[0].public_ref || "")), rows[0].public_ref);
+  check("the first payout is in the review queue", rows[0].status === "review" && /first_payout/.test(String(rows[0].review_reason || "")),
+    `${rows[0].status} ${rows[0].review_reason}`);
   // A requested payout is money the user has already asked for: it must stop counting as spendable the
   // moment it is requested, not when a human marks it pending.
   const balAfterReq = await balance(a);

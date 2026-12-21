@@ -1,0 +1,335 @@
+#!/usr/bin/env node
+/**
+ * MintKash guard tests: the refusals, proven by trying to do the wrong thing.
+ *
+ * Every other suite in this repo asks "does the happy path work?". This one asks the opposite:
+ * can a forged completion credit an account, can a second account on the same phone exist, can a
+ * payout skip review, can a request exceed a limit. Each check does the wrong thing on purpose and
+ * passes only when the worker refuses it AND leaves a row that says so.
+ *
+ * It runs the real `_worker.js` in this process against a temporary SQLite database
+ * (tests/harness.mjs). No network, no Cloudflare, no staging, no production, no D1 token.
+ *
+ *   node tests/guards.mjs
+ */
+import { makeEnv, newUser, trSign, uniq, rnd } from "./harness.mjs";
+
+let failures = 0;
+let checks = 0;
+function check(name, ok, detail = "") {
+  checks += 1;
+  if (ok) console.log(`PASS  ${name}`);
+  else { failures += 1; console.log(`FAIL  ${name}${detail ? "  —  " + detail : ""}`); }
+  return ok;
+}
+function section(title) { console.log(`\n-- ${title}`); }
+
+const BASE = "https://app.mintkash.test";
+const postback = (env, params, secret) => {
+  const u = new URL(BASE + "/api/theoremreach/postback");
+  for (const [k, v] of Object.entries(params)) u.searchParams.set(k, String(v));
+  const url = u.toString();
+  return secret ? trSign(secret, url) : url;
+};
+const credit = (h, userId, points) =>
+  h.call(postback(h.env, { transaction_id: "g-" + uniq(), reward: points, partner_id: "26329", user_id: userId }, h.env.TR_SECRET_KEY).replace(BASE, ""));
+
+// ------------------------------------------------------------------ 1. proof of completion
+{
+  section("proof of completion: nothing is credited without a provider proof");
+  const h = makeEnv({ TR_MAX_POINTS: "100000", TR_DAILY_POINTS_CAP: "500000" });
+  const a = await newUser(h, "proof");
+
+  const before = (await h.call("/api/v1/balance", { jar: a.jar })).json;
+
+  const good = await credit(h, a.id, 100);
+  check("a signed postback with a transaction id credits",
+    good.status === 200 && good.json && good.json.status === "credited", JSON.stringify(good.json));
+  const afterGood = (await h.call("/api/v1/balance", { jar: a.jar })).json;
+  check("and the balance moved by exactly the reward", afterGood.available - before.available === 300,
+    `${before.available} -> ${afterGood.available}`);
+
+  const balBeforeBad = afterGood.available;
+  const unsigned = await h.call(postback(h.env, { transaction_id: "forged-" + uniq(), reward: 500, partner_id: "26329", user_id: a.id }).replace(BASE, ""));
+  check("an unsigned postback is refused", unsigned.status === 403, `status ${unsigned.status}`);
+
+  const badSig = await h.call((postback(h.env, { transaction_id: "forged2-" + uniq(), reward: 500, partner_id: "26329", user_id: a.id }, "wrong-secret")).replace(BASE, ""));
+  check("a postback signed with the wrong secret is refused", badSig.status === 403, `status ${badSig.status}`);
+
+  const dbg = await h.call(postback(h.env, { transaction_id: "dbg-" + uniq(), reward: 500, partner_id: "26329", user_id: a.id, debug: "true" }, h.env.TR_SECRET_KEY).replace(BASE, ""));
+  check("a debug postback is refused, not quietly accepted",
+    dbg.json && dbg.json.status === "rejected" && dbg.json.reason === "debug", JSON.stringify(dbg.json));
+  const dbgRow = h.one("SELECT meta FROM events WHERE name='tr_postback_rejected' ORDER BY id DESC LIMIT 1");
+  check("and the debug refusal is written down with its reason", !!dbgRow && /"debug"/.test(dbgRow.meta || ""), dbgRow && dbgRow.meta);
+
+  const noTx = await h.call(postback(h.env, { reward: 700, partner_id: "26329", user_id: a.id }, h.env.TR_SECRET_KEY).replace(BASE, ""));
+  check("a signed postback with an empty transaction id is refused", noTx.status === 400, `status ${noTx.status}`);
+  const orphan = h.one("SELECT reason FROM tr_orphans WHERE reason='missing_transaction_id' ORDER BY id DESC LIMIT 1");
+  check("and it is parked with the reason, not dropped", !!orphan, JSON.stringify(orphan));
+
+  const balAfterBad = (await h.call("/api/v1/balance", { jar: a.jar })).json;
+  check("none of the refused calls moved the balance", balAfterBad.available === balBeforeBad,
+    `${balBeforeBad} -> ${balAfterBad.available}`);
+
+  // A caller inside the worker cannot credit without a proof either: the one door refuses.
+  const direct = await h.call("/api/health");
+  check("health is up while the guard tests run", direct.status === 200 && direct.json.ok === true, JSON.stringify(direct.json).slice(0, 120));
+
+  // CPX: same rule, different secret.
+  const cpxUrl = (params) => {
+    const u = new URL(BASE + "/api/cpx/postback");
+    for (const [k, v] of Object.entries(params)) u.searchParams.set(k, String(v));
+    return u.toString();
+  };
+  const cpxBad = await h.call(cpxUrl({ status: "1", trans_id: "cpx-" + uniq(), user_id: a.id, amount_local: "5", hash: "deadbeef" }).replace(BASE, ""));
+  check("a CPX postback with a wrong hash is refused", cpxBad.status === 403, `status ${cpxBad.status}`);
+  const cpxRow = h.one("SELECT meta FROM events WHERE name='cpx_postback_rejected' ORDER BY id DESC LIMIT 1");
+  check("and the CPX refusal is recorded with its reason", !!cpxRow && /bad_hash/.test(cpxRow.meta || ""), cpxRow && cpxRow.meta);
+
+  h.close();
+}
+
+// ------------------------------------------------------------------ 2. one account per person
+{
+  section("one account per person: the phone is unique, the device is a second line");
+  const h = makeEnv({ TR_MAX_POINTS: "100000", TR_DAILY_POINTS_CAP: "500000" });
+  const a = await newUser(h, "dev1", { ip: "41.65.1.1" });
+  const deviceCookie = a.jar.mk_d;
+  check("the first account is created", !!a.id && !!deviceCookie, `id=${a.id} cookie=${!!deviceCookie}`);
+
+  // A second person on the same phone (shared household device) is allowed: that is real in Egypt.
+  const b = await newUser(h, "dev2", { jar: { mk_d: deviceCookie }, ip: "41.65.1.1" });
+  check("a second account on the same device is allowed", !!b.id, `id=${b.id}`);
+
+  // The third on the same device is refused, and the refusal is visible.
+  const third = await h.call("/api/signup", {
+    method: "POST", form: { email: `dev3-${uniq()}@mintkash.test`, phone: "010" + rnd(8), "cf-turnstile-response": "" },
+    jar: { mk_d: deviceCookie }, ip: "41.65.1.1",
+  });
+  check("a third account on one device is refused", third.status === 429, `status ${third.status}`);
+  const refusedRow = h.one("SELECT meta FROM events WHERE name='signup_refused' AND meta LIKE '%device_cap%' ORDER BY id DESC LIMIT 1");
+  check("and the device refusal is recorded for a human to review", !!refusedRow, refusedRow && refusedRow.meta);
+
+  // The phone number is what actually stops a second account.
+  const samePhone = await h.call("/api/signup", {
+    method: "POST", form: { email: `other-${uniq()}@mintkash.test`, phone: a.phone, "cf-turnstile-response": "" },
+    ip: "41.65.9.9",
+  });
+  const countAfter = h.one("SELECT COUNT(*) AS c FROM users WHERE phone=?", a.phone);
+  check("the same phone number never becomes a second account", countAfter.c === 1, `rows with that phone: ${countAfter.c}`);
+  check("and the attempt is answered by the sign-in route, not a dead end",
+    samePhone.status === 200 && /name="code"|\*\*\*@/.test(samePhone.text), `status ${samePhone.status}`);
+
+  // Referral attribution: same device AND same address is the same person; either alone is not.
+  const inviter = await newUser(h, "inv", { ip: "41.65.2.2" });
+  const selfRef = await h.call("/api/signup", {
+    method: "POST", form: { email: `self-${uniq()}@mintkash.test`, phone: "010" + rnd(8), "cf-turnstile-response": "" },
+    jar: { mk_ref: inviter.refCode, mk_d: inviter.jar.mk_d }, ip: "41.65.2.2",
+  });
+  const selfId = h.one("SELECT id, referred_by FROM users WHERE email LIKE 'self-%@mintkash.test' ORDER BY id DESC LIMIT 1");
+  check("a referral from the same device and the same address is not attributed",
+    !!selfId && selfId.referred_by === null, JSON.stringify(selfId));
+  const selfSkip = h.one("SELECT meta FROM events WHERE name='referral_skipped' AND meta LIKE '%same_device_and_ip%' ORDER BY id DESC LIMIT 1");
+  check("and it is recorded as same_device_and_ip", !!selfSkip, selfSkip && selfSkip.meta);
+
+  // Same address only: CGNAT and shared towers make this normal. Pay it, and flag it.
+  const c = await newUser(h, "cg1", { ip: "41.65.3.3" });
+  const sameIpOnly = await h.call("/api/signup", {
+    method: "POST", form: { email: `cg2-${uniq()}@mintkash.test`, phone: "010" + rnd(8), "cf-turnstile-response": "" },
+    jar: { mk_ref: c.refCode }, ip: "41.65.3.3",
+  });
+  const cgRow = h.one("SELECT id, referred_by FROM users WHERE email LIKE 'cg2-%@mintkash.test' ORDER BY id DESC LIMIT 1");
+  check("a referral from the same address alone is still attributed",
+    !!cgRow && cgRow.referred_by === c.id, JSON.stringify(cgRow));
+  const flagged = h.one("SELECT meta FROM events WHERE name='referral_flagged' AND meta LIKE '%\"ip\"%' ORDER BY id DESC LIMIT 1");
+  check("and it is flagged for review instead of refused", !!flagged, flagged && flagged.meta);
+
+  h.close();
+}
+
+// ------------------------------------------------------------------ 3. payout review queue
+{
+  section("payout review: the first payout waits for a human, and paying is a separate act");
+  const h = makeEnv({ TR_MAX_POINTS: "100000", TR_DAILY_POINTS_CAP: "500000" });
+  const a = await newUser(h, "pay");
+  await credit(h, a.id, 5200);
+  const bal = (await h.call("/api/v1/balance", { jar: a.jar })).json;
+  check("the account is funded for a payout", bal.available >= 5000, `available ${bal.available}`);
+
+  const req = await h.call("/api/withdraw", {
+    method: "POST", jar: a.jar,
+    form: { amount: "50", method: "instapay", wallet: `w-${uniq()}@instapay`, full_name: "Test User Name" },
+  });
+  check("a valid first request is accepted", req.status === 303 && /ok=1/.test(req.location || ""), `${req.status} ${req.location}`);
+  const row = h.one("SELECT * FROM withdrawals ORDER BY id DESC LIMIT 1");
+  check("the first payout lands in review, not in the payout queue", row && row.status === "review", row && row.status);
+  check("the review reason is first_payout", row && /first_payout/.test(row.review_reason || ""), row && row.review_reason);
+  check("it has a reference the user can quote", row && /^MK-\d{6}$/.test(row.public_ref || ""), row && row.public_ref);
+
+  const page = await h.call("/withdraw", { jar: a.jar });
+  check("the user sees the review state", /قيد المراجعة/.test(page.text), "no review label on the page");
+  check("the user sees the reference", row && page.text.includes(row.public_ref), "reference missing from the page");
+
+  const admin = await h.call("/admin", { headers: { "x-admin-token": h.env.ADMIN_TOKEN } });
+  check("the admin panel shows the request with its reason", admin.status === 200 && /أول سحبة/.test(admin.text), `status ${admin.status}`);
+
+  // Approving is not paying.
+  const approve = await h.call("/admin", {
+    method: "POST", headers: { "x-admin-token": h.env.ADMIN_TOKEN },
+    form: { action: "approve", id: String(row.id) },
+  });
+  check("approving returns to the panel", approve.status === 303, `status ${approve.status}`);
+  const approved = h.one("SELECT status FROM withdrawals WHERE id=?", row.id);
+  check("approving moves the request to approved", approved.status === "approved", approved.status);
+  const balAfterApprove = (await h.call("/api/v1/balance", { jar: a.jar })).json;
+  check("approving moves no money", balAfterApprove.total === bal.total, `${bal.total} -> ${balAfterApprove.total}`);
+
+  // Paying is the act that takes the money out, once.
+  const payRef = "TRX-" + uniq();
+  const pay = await h.call("/admin", {
+    method: "POST", headers: { "x-admin-token": h.env.ADMIN_TOKEN },
+    form: { action: "pay", id: String(row.id), paid_ref: payRef },
+  });
+  check("marking it paid returns to the panel", pay.status === 303, `status ${pay.status}`);
+  const paid = h.one("SELECT status, paid_ref FROM withdrawals WHERE id=?", row.id);
+  check("the payout is paid with its transfer reference", paid.status === "paid" && paid.paid_ref === payRef, JSON.stringify(paid));
+  const balPaid = (await h.call("/api/v1/balance", { jar: a.jar })).json;
+  check("paying takes the money out of the balance once", balPaid.total === bal.total - 5000, `${bal.total} -> ${balPaid.total}`);
+  const userAfter = await h.call("/withdraw", { jar: a.jar });
+  check("the user sees the transfer reference", userAfter.text.includes(payRef), "transfer reference missing");
+
+  const payAgain = await h.call("/admin", {
+    method: "POST", headers: { "x-admin-token": h.env.ADMIN_TOKEN },
+    form: { action: "pay", id: String(row.id), paid_ref: "TRX-" + uniq() },
+  });
+  const balAgain = (await h.call("/api/v1/balance", { jar: a.jar })).json;
+  check("a second pay click debits nothing", payAgain.status === 303 && balAgain.total === balPaid.total, `${balPaid.total} -> ${balAgain.total}`);
+
+  // Paying a request that was never approved must not skip the review.
+  const b = await newUser(h, "pay2");
+  await credit(h, b.id, 5200);
+  await h.call("/api/withdraw", {
+    method: "POST", jar: b.jar,
+    form: { amount: "50", method: "instapay", wallet: `w-${uniq()}@instapay`, full_name: "Second Test User" },
+  });
+  const bRow = h.one("SELECT * FROM withdrawals WHERE user_id=? ORDER BY id DESC LIMIT 1", b.id);
+  const skip = await h.call("/admin", {
+    method: "POST", headers: { "x-admin-token": h.env.ADMIN_TOKEN },
+    form: { action: "pay", id: String(bRow.id), paid_ref: "SKIP-" + uniq() },
+  });
+  const bAfter = h.one("SELECT status FROM withdrawals WHERE id=?", bRow.id);
+  check("a payout cannot be paid straight out of review", skip.status === 303 && bAfter.status === "review", bAfter.status);
+
+  const decisions = h.sql("SELECT action FROM withdrawal_reviews ORDER BY id");
+  check("every admin decision is recorded", decisions.length >= 3 && decisions.some((d) => d.action === "paid"),
+    JSON.stringify(decisions));
+
+  h.close();
+}
+
+// ------------------------------------------------------------------ 4. limits in one place
+{
+  section("limits: one place, and the refusal quotes the number the code reads");
+  const h = makeEnv({ TR_MAX_POINTS: "100000", TR_DAILY_POINTS_CAP: "500000", TR_MAX_PER_HOUR: "2" });
+  const a = await newUser(h, "lim");
+  const health = await h.call("/api/health");
+  const lim = health.json && health.json.limits;
+  check("health reports the resolved limits", !!lim && !!lim.surveys && !!lim.withdrawals, JSON.stringify(lim).slice(0, 160));
+
+  await credit(h, a.id, 10);
+  await credit(h, a.id, 10);
+  const third = await credit(h, a.id, 10);
+  check("a completion over the hourly count is refused", third.json && third.json.status === "over_hourly_count", JSON.stringify(third.json));
+  check("the refusal names the same cap health reports",
+    third.json && third.json.cap === lim.surveys.maxPerHour, `refusal ${third.json && third.json.cap} vs health ${lim.surveys.maxPerHour}`);
+  const parked = h.one("SELECT reason FROM tr_orphans WHERE reason='over_hourly_count' ORDER BY id DESC LIMIT 1");
+  check("and the refused completion is parked, not lost", !!parked);
+
+  const big = await newUser(h, "lim2");
+  const overCap = await credit(h, big.id, lim.surveys.maxPointsPerPostback + 1);
+  check("a single completion above the per-survey ceiling is refused", overCap.json && overCap.json.status === "over_cap", JSON.stringify(overCap.json));
+
+  // Withdrawals: the daily rule and the weekly ceiling come from the same object.
+  const w = await newUser(h, "lim3");
+  await credit(h, w.id, 25000);
+  const first = await h.call("/api/withdraw", {
+    method: "POST", jar: w.jar, form: { amount: "50", method: "instapay", wallet: `w-${uniq()}@instapay`, full_name: "Limit Test User" },
+  });
+  check("the first request is accepted", first.status === 303 && /ok=1/.test(first.location || ""), `${first.status} ${first.location}`);
+  const second = await h.call("/api/withdraw", {
+    method: "POST", jar: w.jar, form: { amount: "50", method: "instapay", wallet: `w-${uniq()}@instapay`, full_name: "Limit Test User" },
+  });
+  const msg = decodeURIComponent(second.location || "");
+  check("a second request the same day is refused by the daily rule",
+    second.status === 303 && /24/.test(msg), msg || `status ${second.status}`);
+
+  // A weekly ceiling, proven by moving the clock instead of waiting seven days.
+  const old = new Date(Date.now() - 8 * 86400_000).toISOString();
+  h.db.raw.prepare("UPDATE withdrawals SET created_at=? WHERE user_id=?").run(old, w.id);
+  h.db.raw.prepare("UPDATE withdrawals SET day=? WHERE user_id=?").run("2026-01-01", w.id);
+  // Each accepted request is moved eight days back, so the next attempt meets the weekly rule rather
+  // than the daily one. That is the clock doing what seven days of waiting would do.
+  let weeklyRefusal = null;
+  for (let i = 0; i < lim.withdrawals.perWeek + 2 && !weeklyRefusal; i++) {
+    const r = await h.call("/api/withdraw", {
+      method: "POST", jar: w.jar, form: { amount: "100", method: "instapay", wallet: `w-${uniq()}@instapay`, full_name: "Limit Test User" },
+    });
+    if (r.status === 303 && /ok=1/.test(r.location || "")) {
+      // Two days ago keeps the row inside the seven-day window while the unique day value keeps it
+      // out of the one-per-day rule: the next attempt then meets the weekly ceiling, which is what
+      // this check is about.
+      const newest = h.one("SELECT id FROM withdrawals WHERE user_id=? ORDER BY id DESC LIMIT 1", w.id);
+      const withinWeek = new Date(Date.now() - 2 * 86400_000).toISOString();
+      h.db.raw.prepare("UPDATE withdrawals SET created_at=?, day=? WHERE id=?").run(withinWeek, `2025-11-0${i + 1}`, newest.id);
+    } else {
+      weeklyRefusal = decodeURIComponent(r.location || "");
+    }
+  }
+  check("the weekly count ceiling refuses the request after the limit",
+    !!weeklyRefusal && /7|٧/.test(weeklyRefusal), weeklyRefusal || "no refusal");
+
+  h.close();
+}
+
+// ------------------------------------------------------------------ 5. known networks
+{
+  section("known networks: measured, off by default, and one switch");
+  const dcCf = { asn: 16509, asOrganization: "Amazon", country: "EG" };
+  const egCf = { asn: 36935, asOrganization: "Vodafone Egypt", country: "EG" };
+
+  const off = makeEnv({ TR_MAX_POINTS: "100000", TR_DAILY_POINTS_CAP: "500000" });
+  const a = await newUser(off, "net", { cf: dcCf });
+  const wall = await off.call("/offers/wall", { jar: a.jar, cf: dcCf });
+  const tx = (wall.text.match(/transaction_id=([A-Za-z0-9-]+)/) || [])[1];
+  check("the wall records the network the person is on", !!tx && !!off.one("SELECT net_class FROM tr_sessions WHERE transaction_id=?", tx),
+    `tx=${tx}`);
+  const session = off.one("SELECT net_class, asn FROM tr_sessions WHERE transaction_id=?", tx);
+  check("a hosting ASN is classified as datacenter", session && session.net_class === "datacenter", JSON.stringify(session));
+  const okCredit = await off.call(postback(off.env, { transaction_id: tx, reward: 50, partner_id: "26329" }, off.env.TR_SECRET_KEY).replace(BASE, ""));
+  check("with the block off, that completion still credits", okCredit.json && okCredit.json.status === "credited", JSON.stringify(okCredit.json));
+  off.close();
+
+  const on = makeEnv({ TR_MAX_POINTS: "100000", TR_DAILY_POINTS_CAP: "500000", NETWORK_BLOCK: "1" });
+  const b = await newUser(on, "net2", { cf: dcCf });
+  const wall2 = await on.call("/offers/wall", { jar: b.jar, cf: dcCf });
+  const tx2 = (wall2.text.match(/transaction_id=([A-Za-z0-9-]+)/) || [])[1];
+  const blocked = await on.call(postback(on.env, { transaction_id: tx2, reward: 50, partner_id: "26329" }, on.env.TR_SECRET_KEY).replace(BASE, ""));
+  check("with the block on, the same completion is refused", blocked.json && blocked.json.status === "network_blocked", JSON.stringify(blocked.json));
+  check("and it is parked with its network class",
+    !!on.one("SELECT id FROM tr_orphans WHERE reason='network_blocked' ORDER BY id DESC LIMIT 1"));
+
+  const c = await newUser(on, "net3", { cf: egCf });
+  const wall3 = await on.call("/offers/wall", { jar: c.jar, cf: egCf });
+  const tx3 = (wall3.text.match(/transaction_id=([A-Za-z0-9-]+)/) || [])[1];
+  const egCredit = await on.call(postback(on.env, { transaction_id: tx3, reward: 50, partner_id: "26329" }, on.env.TR_SECRET_KEY).replace(BASE, ""));
+  check("an Egyptian mobile line still credits with the block on", egCredit.json && egCredit.json.status === "credited", JSON.stringify(egCredit.json));
+
+  const health = await on.call("/api/health");
+  check("health reports how many sessions the block would have caught",
+    !!health.json.network && typeof health.json.network.wouldBlock === "number", JSON.stringify(health.json.network));
+  on.close();
+}
+
+console.log(`\n${checks - failures}/${checks} guard checks passed`);
+if (failures) { console.log("\nFAILED: a guard does not hold. Do not deploy."); process.exit(1); }
+console.log("\nOK: every guard refuses what it should, and says why.");

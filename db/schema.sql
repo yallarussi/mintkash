@@ -71,12 +71,29 @@ CREATE TABLE IF NOT EXISTS withdrawals(
   full_name TEXT,
   proofs_opt_in INTEGER NOT NULL DEFAULT 1,
   fail_reason TEXT,
-  day TEXT                  -- Cairo day, for the one-payout-per-day rule
+  day TEXT,                 -- Cairo day, for the one-payout-per-day rule
+  review_reason TEXT,       -- why a human has to look: first_payout, large, new_account, ...
+  reviewed_at TEXT,
+  reviewed_by TEXT,
+  public_ref TEXT           -- MK-000123, the reference the user quotes back to us
 );
 CREATE INDEX IF NOT EXISTS withdrawals_status ON withdrawals(status);
 -- One payout request per user per Cairo day. The worker also creates this guard at boot, but a
 -- database built from this file alone must never exist without it.
 CREATE UNIQUE INDEX IF NOT EXISTS withdrawals_one_per_day ON withdrawals(user_id, day) WHERE day IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS withdrawals_public_ref ON withdrawals(public_ref) WHERE public_ref IS NOT NULL;
+
+-- every admin decision on a payout, in order, with who and why. A panel that only changes a status
+-- is a panel nobody can audit afterwards.
+CREATE TABLE IF NOT EXISTS withdrawal_reviews(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  withdrawal_id INTEGER NOT NULL,
+  action TEXT NOT NULL,      -- approved | paid | failed
+  note TEXT,
+  actor TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS withdrawal_reviews_wd ON withdrawal_reviews(withdrawal_id);
 
 CREATE TABLE IF NOT EXISTS events(
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -100,7 +117,13 @@ CREATE TABLE IF NOT EXISTS tr_sessions(
   transaction_id TEXT PRIMARY KEY,
   user_id INTEGER NOT NULL,
   created_at TEXT NOT NULL,
-  credited_at TEXT
+  credited_at TEXT,
+  -- the network the person opened the wall from: the callback comes from the provider's servers,
+  -- so this row is the only honest record of whether the person was on a phone line or a rented box.
+  ip TEXT,
+  asn INTEGER,
+  country TEXT,
+  net_class TEXT             -- egypt_carrier | datacenter | vpn | unknown
 );
 CREATE INDEX IF NOT EXISTS tr_sessions_user ON tr_sessions(user_id);
 
