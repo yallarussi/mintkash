@@ -455,12 +455,24 @@ else
     sleep 5
     green "staging keys rotated — the suite below signs with the new value, so a failed write shows up as bad_hash"
   fi
-  say "critical-path tests against staging, commit $COMMIT"
-  if ! BASE="$STAGING_URL" TR_SECRET_KEY="$STAGING_TR_SECRET_KEY" ADMIN_TOKEN="$STAGING_ADMIN_TOKEN" \
-       EXPECT_COMMIT="$COMMIT" node tests/critical.mjs; then
-    red "tests failed on $COMMIT. production is untouched, staging stays on that commit for inspection."
+  # The suite runs against the real worker on localhost over a throwaway database, not against
+  # staging. Testing on staging spent the same D1 daily row-read budget production spends: on
+  # 2026-12-21 staging used 4.7M of a 5M account cap and production went down with it. The test
+  # does not need a real environment and must not eat the account's quota.
+  say "critical-path tests against a local worker, commit $COMMIT"
+  node tests/serve-local.mjs 8787 >/tmp/mk-serve-local.log 2>&1 &
+  LOCAL_PID=$!
+  for _ in $(seq 1 60); do
+    curl -sf "http://127.0.0.1:8787/api/health" >/dev/null 2>&1 && break
+    sleep 0.25
+  done
+  if ! BASE="http://127.0.0.1:8787" TR_SECRET_KEY="test-tr-secret" ADMIN_TOKEN="test-admin-token" \
+       node tests/critical.mjs; then
+    kill "$LOCAL_PID" 2>/dev/null || true
+    red "tests failed on $COMMIT. production is untouched."
     exit 1
   fi
+  kill "$LOCAL_PID" 2>/dev/null || true
   green "tests passed on $COMMIT"
 fi
 

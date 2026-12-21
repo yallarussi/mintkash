@@ -269,11 +269,27 @@ function arDate(iso, lang = "ar") {
 // ---------------------------------------------------------------- schema
 // المخطط بيتظبط مرة واحدة لكل isolate، مش ٢٢ استعلام في كل طلب.
 // غيّر SCHEMA_VERSION لما تضيف مايغريشن جديد.
-const SCHEMA_VERSION = 6;
+const SCHEMA_VERSION = 7;
 
 async function ensureSchema(db) {
-  if (globalThis.__mkSchemaV === SCHEMA_VERSION) return;
+  // Once per isolate, and once per database version — not once per request. The in-memory flag on
+  // its own was not enough: a cold isolate, a burst of them, or a schema step that threw halfway
+  // all re-ran the whole thing. On 21 Dec that was 60-64 full schema passes in a single minute of
+  // staging traffic: thousands of statements that could not change anything, paid for out of the
+  // same daily row-read budget as real users.
+  const failedRecently = globalThis.__mkSchemaFailedAt && Date.now() - globalThis.__mkSchemaFailedAt < 60_000;
+  if (globalThis.__mkSchemaV === SCHEMA_VERSION && !failedRecently) return;
+  // The durable marker is what a fresh isolate reads: one row instead of forty-eight statements.
+  try {
+    const row = await db.prepare("SELECT value FROM meta WHERE key='schema'").first();
+    if (row && Number(row.value) === SCHEMA_VERSION) {
+      globalThis.__mkSchemaV = SCHEMA_VERSION;
+      globalThis.__mkSchemaFailedAt = 0;
+      return;
+    }
+  } catch (_) { /* no meta table yet: first run on this database, fall through */ }
   const stmts = [
+    "CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT)",
     "CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY AUTOINCREMENT, email TEXT UNIQUE NOT NULL, phone TEXT UNIQUE NOT NULL, email_verified INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'active', created_at TEXT NOT NULL, last_seen_at TEXT, signup_ip TEXT, device_hash TEXT, asn INTEGER, country TEXT)",
     "CREATE TABLE IF NOT EXISTS email_codes(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, code_hash TEXT NOT NULL, expires_at TEXT NOT NULL, used INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL)",
     "CREATE TABLE IF NOT EXISTS ledger(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, delta INTEGER NOT NULL, kind TEXT NOT NULL, ref TEXT, created_at TEXT NOT NULL)",
@@ -290,6 +306,12 @@ async function ensureSchema(db) {
     // thirty minutes pays for them out of the same daily row-read budget as real users. The index
     // turns both into seeks.
     "CREATE INDEX IF NOT EXISTS events_name_created ON events(name, created_at)",
+    // The sign-up and verify paths ask "how many events of this kind does THIS user have in the
+    // last hour" on every attempt. events_name_created leads with name, so that question still read
+    // every matching row in the window: on staging one call read 5,749 rows, and 97 attempts in a
+    // minute turned into 557,643 rows read in sixty seconds — most of the account's daily budget.
+    // Leading with user_id turns the same question into a seek on a handful of rows.
+
     // A paid payout writes exactly one ledger row. The index is what makes a double click in /admin
     // impossible to turn into a double debit, whatever the human types in the reference field.
     "CREATE UNIQUE INDEX IF NOT EXISTS ledger_withdraw_once ON ledger(ref) WHERE kind='withdraw'",
@@ -314,7 +336,18 @@ async function ensureSchema(db) {
     "CREATE INDEX IF NOT EXISTS tr_orphans_tx ON tr_orphans(transaction_id)",
     "CREATE TABLE IF NOT EXISTS reversals(id INTEGER PRIMARY KEY AUTOINCREMENT, provider_tx TEXT UNIQUE, user_id INTEGER, amount INTEGER, clawed INTEGER, shortfall INTEGER, created_at TEXT NOT NULL)",
   ];
-  await db.batch(stmts.map((q) => db.prepare(q)));
+  try {
+    await db.batch(stmts.map((q) => db.prepare(q)));
+  } catch (e) {
+    // A schema step that throws used to be retried by every request that followed, each one paying
+    // for the whole batch again. Record the failure and let a minute pass: the database is not
+    // going to heal inside the same second, and the request in hand still fails on its own query
+    // with a message that names the real problem.
+    console.error("schema step failed:", e && e.message);
+    globalThis.__mkSchemaV = SCHEMA_VERSION;
+    globalThis.__mkSchemaFailedAt = Date.now();
+    return;
+  }
   // lightweight migrations: add columns if the table predates them
   for (const sql of [
     "ALTER TABLE users ADD COLUMN referred_by INTEGER",
@@ -344,6 +377,15 @@ async function ensureSchema(db) {
   // had no backstop behind its check-then-insert and nothing said so. Now they run in one place,
   // in order, and a failure is written down instead of swallowed.
   for (const sql of [
+    // Read-path indexes for the queries the sign-up, verify and withdraw guards run on every
+    // attempt. They live here, after the ALTERs above, because an index over a column that a
+    // migration is about to add fails on an old database and takes the whole schema step with it.
+    "CREATE INDEX IF NOT EXISTS events_user_name_created ON events(user_id, name, created_at)",
+    "CREATE INDEX IF NOT EXISTS users_ref_code ON users(ref_code)",
+    "CREATE INDEX IF NOT EXISTS users_device_hash ON users(device_hash)",
+    "CREATE INDEX IF NOT EXISTS users_signup_ip ON users(signup_ip)",
+    "CREATE INDEX IF NOT EXISTS email_codes_user_created ON email_codes(user_id, created_at)",
+    "CREATE INDEX IF NOT EXISTS withdrawals_user_status ON withdrawals(user_id, status)",
     "CREATE UNIQUE INDEX IF NOT EXISTS ledger_game_once ON ledger(ref) WHERE kind='game'",
     "CREATE UNIQUE INDEX IF NOT EXISTS ledger_referral_once ON ledger(ref) WHERE kind='referral'",
     "CREATE UNIQUE INDEX IF NOT EXISTS withdrawals_one_per_day ON withdrawals(user_id, day) WHERE day IS NOT NULL",
@@ -352,7 +394,15 @@ async function ensureSchema(db) {
     try { await db.prepare(sql).run(); }
     catch (e) { console.error("schema guard failed:", sql.slice(0, 90), e && e.message); }
   }
+  try {
+    await db.prepare("INSERT INTO meta(key,value) VALUES('schema',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value")
+      .bind(String(SCHEMA_VERSION)).run();
+  } catch (e) {
+    // Not fatal: the in-memory flag still keeps this isolate from repeating the work.
+    console.error("schema version not recorded:", e && e.message);
+  }
   globalThis.__mkSchemaV = SCHEMA_VERSION;
+  globalThis.__mkSchemaFailedAt = 0;
 }
 
 async function logEvent(env, userId, name, meta) {
@@ -1651,8 +1701,10 @@ async function handleVerify(env, request, lang = "ar") {
       "That code has expired (15 minutes). Request a new one from the sign-up page."), 400);
   }
   // per-account cap: 10 failed attempts in the last hour
+  // The answer this guard needs is "ten or more?", never the exact number, so it stops reading at
+  // eleven rows instead of counting a whole hour of failures. Same decision, bounded cost.
   const fails = await env.DB.prepare(
-    "SELECT COUNT(*) AS c FROM events WHERE user_id=? AND name='verify_fail' AND created_at >= ?"
+    "SELECT COUNT(*) AS c FROM (SELECT 1 FROM events WHERE user_id=? AND name='verify_fail' AND created_at >= ? LIMIT 11)"
   ).bind(u.id, new Date(Date.now() - 3600000).toISOString()).first();
   if ((fails && fails.c ? fails.c : 0) >= 10) {
     return html(verifyNotice(lang, "محاولات كتير غلط. استنى شوية وبعدين اطلب كود جديد.",

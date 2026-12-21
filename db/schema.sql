@@ -1,4 +1,8 @@
 -- MintKash — D1 schema (SQLite)
+--
+-- meta holds the schema version the worker records after it has built the schema, so a fresh
+-- isolate pays one row read instead of re-running every CREATE and ALTER in this file.
+CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);
 -- The worker also creates and migrates all of this at runtime (ensureSchema, SCHEMA_VERSION).
 -- This file is the written record of what the live database holds; run it once on a fresh database.
 -- Every amount is piasters (integer). 1000 points = 30 EGP, so 1 point = 3 piasters.
@@ -109,6 +113,15 @@ CREATE TABLE IF NOT EXISTS events(
 -- this index both are full scans, and a monitor polling health pays for them out of the same daily
 -- row-read budget as real users.
 CREATE INDEX IF NOT EXISTS events_name_created ON events(name, created_at);
+-- The sign-up and verify guards count events for one user in the last hour on every attempt. Without
+-- a user_id-leading index that count reads every row of that name in the window, which is how one
+-- staging run read 557,643 rows in a single minute.
+CREATE INDEX IF NOT EXISTS events_user_name_created ON events(user_id, name, created_at);
+CREATE INDEX IF NOT EXISTS users_ref_code ON users(ref_code);
+CREATE INDEX IF NOT EXISTS users_device_hash ON users(device_hash);
+CREATE INDEX IF NOT EXISTS users_signup_ip ON users(signup_ip);
+CREATE INDEX IF NOT EXISTS email_codes_user_created ON email_codes(user_id, created_at);
+CREATE INDEX IF NOT EXISTS withdrawals_user_status ON withdrawals(user_id, status);
 
 CREATE TABLE IF NOT EXISTS daily_claims(
   id INTEGER PRIMARY KEY AUTOINCREMENT,
