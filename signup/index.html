@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>التسجيل مش شغال دلوقتي · MintKash</title>
+<meta name="description" content="التسجيل في MintKash مش شغال دلوقتي. جرّب تاني بعد شوية.">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#FAF7F1">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<style>
+  :root{--ink:#12211b;--muted:#5b6b64;--bg:#FAF7F1;--card:#fff;--line:#e4ded2;--green:#1f6f4a;--amber:#8a5a00;--amberbg:#fff6e0}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font-family:system-ui,-apple-system,"Segoe UI",Tahoma,sans-serif;line-height:1.75}
+  .wrap{max-width:560px;margin:0 auto;padding:28px 20px 48px}
+  .brand{display:flex;align-items:center;gap:10px;font-weight:800;font-size:19px;margin-bottom:26px}
+  .brand span{width:30px;height:30px;border-radius:9px;background:var(--ink);color:#fff;display:grid;place-items:center;font-size:16px}
+  h1{font-size:24px;line-height:1.5;letter-spacing:-.3px;margin:0 0 10px}
+  p{color:var(--muted);margin:0 0 14px}
+  .note{background:var(--amberbg);border:1px solid #f0dca6;color:var(--amber);border-radius:14px;padding:14px 16px;margin:18px 0;font-weight:600}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:18px}
+  .btn{display:block;text-align:center;text-decoration:none;font-weight:800;border-radius:14px;padding:15px 18px;margin-top:12px}
+  .btn-primary{background:var(--green);color:#fff}
+  .btn-ghost{background:#fff;color:var(--green);border:1.5px solid var(--green)}
+  .status{font-size:13px;color:var(--muted);margin-top:16px;min-height:20px}
+  .ok{color:var(--green);font-weight:700}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="brand"><span>م</span> MintKash</div>
+
+  <h1>التسجيل مش شغال دلوقتي</h1>
+  <p>صفحة التسجيل مش متاحة في اللحظة دي. الحساب والبيانات بتاعتك زي ما هي — مفيش حاجة ضاعت.</p>
+
+  <div class="note">جرّب تاني بعد شوية. الصفحة دي هتفتح لوحدها أول ما التسجيل يرجع.</div>
+
+  <div class="card">
+    <a class="btn btn-primary" href="https://app.mintkash.com/signup" rel="nofollow">جرّب التسجيل تاني</a>
+    <a class="btn btn-ghost" href="https://mintkash.com/">الصفحة الرئيسية</a>
+    <p class="status" id="st" aria-live="polite">بنتحقق من حالة التسجيل…</p>
+  </div>
+</div>
+<script>
+(function () {
+  var st = document.getElementById("st");
+  var tries = 0;
+  function check() {
+    tries++;
+    fetch("/api/health", { cache: "no-store", credentials: "omit" })
+      .then(function (r) {
+        if (r.ok) {
+          st.className = "status ok";
+          st.textContent = "التسجيل رجع شغال — بنحوّلك دلوقتي…";
+          setTimeout(function () { location.replace("/signup"); }, 800);
+        } else { throw new Error("not ok"); }
+      })
+      .catch(function () {
+        st.textContent = "لسه مش شغال. بنحاول تاني كل ٣٠ ثانية (محاولة " + tries + ").";
+        setTimeout(check, 30000);
+      });
+  }
+  check();
+})();
+</script>
+</body>
+</html>
