@@ -78,7 +78,7 @@ const APP_STATIC = [
   { path: "/privacy.html", marker: "سياسة الخصوصية" },
   { path: "/live-landing.html", marker: "فلوسك بالجنيه" },
   { path: "/game/motaharrak.html", marker: "<title>متحركش</title>" },
-  { path: "/game/reaction.html", marker: "<title>رد فعل" },
+  { path: "/game/reaction.html", marker: "id=\"hud\"" },
   { path: "/game/snareway.html", marker: "<title>Snareway</title>" },
   { path: "/game/shift-change.html", marker: "<title>Shift Change</title>" },
   { path: "/game/full-tray.html", marker: "<title>Full Tray</title>" },
