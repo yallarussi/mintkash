@@ -617,10 +617,36 @@ function tasksCard(t) {
 
 // ---------------------------------------------------------------- shared page bits
 // The conversion rate, said the same way on every screen where points appear.
-const rateStrip = (lang) => `<div class="rate"><span>${L(lang, "1000 نقطة = 30 جنيه", "1000 points = 30 EGP")}</span>
-  <span style="opacity:.55">·</span>
-  <span>${L(lang, "1 نقطة = 3 قروش", "1 point = 0.03 EGP")}</span>
-  <a href="/points">${L(lang, "إزاي؟", "How?")}</a></div>`;
+// The numbers that bound a person, in the place they see the rate. Every figure is read from
+// LIMITS, the same object the payout code enforces, so the strip cannot drift from the rule.
+// It is a two-column fact list rather than one long sentence: at 13px a wrapped run-on line is
+// what makes a rules strip unreadable, and an unreadable rule protects nobody.
+const rateStrip = (lang) => {
+  const w = LIMITS.withdrawals;
+  const pts1000 = egp(ptsToPiasters(1000));
+  const week = num(w.maxWeekPiasters / 100);
+  const month = num(w.monthlyCapPiasters / 100);
+  const facts = lang === "en"
+    ? [
+      `1,000 points = ${pts1000} EGP`,
+      `1 point = ${num(PIASTERS_PER_POINT)} piasters`,
+      `First payout ${egp(w.minFirstPiasters)} EGP`,
+      `After that ${egp(w.minNextPiasters)} EGP`,
+      `One payout every ${w.perDay === 1 ? 24 : w.perDay} hours`,
+      `Cap ${week} EGP / 7 days · ${month} EGP / 30 days`,
+    ]
+    : [
+      `1,000 نقطة = ${pts1000} جنيه`,
+      `1 نقطة = ${num(PIASTERS_PER_POINT)} قروش`,
+      `أول سحب ${egp(w.minFirstPiasters)} جنيه`,
+      `بعده ${egp(w.minNextPiasters)} جنيه`,
+      `سحبة واحدة كل ${w.perDay === 1 ? 24 : w.perDay} ساعة`,
+      `سقف ${week} جنيه / 7 أيام · ${month} جنيه / 30 يوم`,
+    ];
+  const wide = facts.pop();
+  return `<div class="rate">${facts.map((f) => `<span class="rf">${f}</span>`).join("")}<span class="rf rf-wide">${wide}</span>
+  <a href="/points">${L(lang, "النقطة بكام؟", "What a point is worth")}</a></div>`;
+};
 
 const statusPill = (st, lang) => {
   const map = {
@@ -693,11 +719,27 @@ const shell = (title, body, extraHead = "", lang = "ar") => `<!DOCTYPE html>
   .err{background:#FDECEC;border:1px solid #F5C6C6;color:#8A2020;border-radius:12px;padding:10px 14px;font-size:14px;margin-top:14px}
   a{color:var(--mint-deep)}
   .nav{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-bottom:16px;align-items:stretch}
+  @media (max-width:619px){
+    .wrap{padding-bottom:100px}
+    .nav{
+      position:fixed;inset-inline:0;inset-block-end:0;z-index:40;margin:0;
+      display:flex;align-items:stretch;gap:6px;padding:7px 10px calc(7px + env(safe-area-inset-bottom));
+      background:#fff;border-block-start:1px solid var(--line);
+      box-shadow:0 -10px 26px -20px rgba(11,31,26,.55);
+      overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:none;
+    }
+    .nav::-webkit-scrollbar{display:none}
+    .navscroll{display:flex;flex:1 1 auto;gap:6px;min-width:0}
+    .nav a{flex:0 0 auto;padding:12px 13px;font-size:12.5px}
+    .nav .bell{flex:0 0 auto;width:46px}
+  }
   .navscroll{display:contents}
   .navscroll::-webkit-scrollbar{display:none}
   .nav a{text-align:center;padding:9px 6px;border-radius:12px;background:#fff;border:1px solid var(--line);font-weight:800;font-size:12.5px;color:var(--muted);text-decoration:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .nav a.on{background:var(--wash);color:var(--mint-deep);border-color:#CFEEDF}
   .chips{display:flex;gap:8px;margin-bottom:14px}
+  .chips-3{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+  .chips-3 .chip{text-align:center;padding:9px 4px;font-size:12.5px;white-space:nowrap}
   /* an empty wall is a state, not a dead end: an icon, one sentence of truth, and two things that
      actually work today */
   .empty-state{text-align:center;padding:26px 18px}
@@ -717,9 +759,11 @@ const shell = (title, body, extraHead = "", lang = "ar") => `<!DOCTYPE html>
   .req{padding-inline-start:20px;font-size:14px;color:#22352F}
   .req li{margin-bottom:6px}
   .brand .langsw{margin-inline-start:auto;font-size:12.5px;font-weight:800;color:var(--muted);text-decoration:none;border:1px solid var(--line);border-radius:999px;padding:10px 14px;background:#fff;line-height:1.2}
-  .rate{display:flex;align-items:center;gap:8px;flex-wrap:wrap;background:var(--ink);color:#fff;border-radius:14px;padding:10px 14px;font-size:13px;font-weight:700;margin-bottom:14px}
-  @media (max-width:380px){.rate{font-size:11.5px;gap:6px;padding:9px 12px}.rate a{font-size:11px}.row{font-size:13px;gap:8px}}
-  .rate a{color:#7FE7C0;text-decoration:none;margin-inline-start:auto;font-size:12.5px}
+  .rate{display:grid;grid-template-columns:1fr 1fr;gap:3px 14px;background:var(--ink);color:#fff;border-radius:14px;padding:12px 14px;margin-bottom:14px}
+  .rate .rf{font-size:13px;font-weight:700;line-height:1.55;font-variant-numeric:tabular-nums}
+  .rate .rf-wide{grid-column:1/-1}
+  @media (max-width:380px){.rate{gap:3px 10px;padding:11px 12px}.rate .rf{font-size:12.5px}.row{font-size:13px;gap:8px}}
+  .rate a{grid-column:1/-1;color:#7FE7C0;text-decoration:none;font-size:12.5px;margin-top:4px;justify-self:start}
   .streakbox{display:flex;align-items:center;gap:10px;background:var(--wash);border:1px solid #CFEEDF;border-radius:16px;padding:12px 16px;margin-bottom:14px}
   .streakbox b{font-size:22px;color:var(--mint-deep)}
   .proof{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:12px 0;border-bottom:1px dashed var(--line);font-size:14.5px}
@@ -835,7 +879,7 @@ function signupPage(msg = "", siteKey = "", closed = false, lang = "ar") {
   <div class="card" style="margin-bottom:16px">
     <span class="pill">${L(lang, "عينة من الأسئلة", "A sample question")}</span>
     <p style="font-weight:800;margin:10px 0 12px">${L(lang, "بتشتري أونلاين كام مرة في الشهر؟", "How often do you shop online in a month?")}</p>
-    <div class="chips" style="flex-wrap:wrap">
+    <div class="chips chips-3">
       <span class="chip">${L(lang, "مفيش خالص", "Never")}</span>
       <span class="chip">${L(lang, "1–3 مرات", "1–3 times")}</span>
       <span class="chip">${L(lang, "أكتر من 3", "More than 3")}</span>
@@ -1293,10 +1337,11 @@ function playPage(env, g, lang = "ar") {
   </div>
 
   <div class="card">
-    <h3 style="font-size:15px;margin-bottom:8px">${L(lang, "الألعاب للتسلية، والاستبيانات هي الدخل", "Games are for fun. Surveys are the income.")}</h3>
-    <div class="row"><span>${L(lang, "أقصى ما تجيبه الألعاب في اليوم", "Most the games can pay in a day")}</span><b>${maxPts} ${L(lang, "نقطة", "points")} (${egp(ptsToPiasters(maxPts))} ${L(lang, "جنيه", "EGP")})</b></div>
-    <div class="row"><span>${L(lang, "الاستبيان الواحد بيوصل", "A single survey can reach")}</span><b>6,000 ${L(lang, "نقطة", "points")} (180.00 ${L(lang, "جنيه", "EGP")})</b></div>
-    <p class="muted" style="font-size:12.5px;margin-top:8px">${L(lang, "الألعاب بتدفع مكافأة ثابتة ومعلنة، مفيش عشوائية ومفيش «العب واكبر». عشان تكسب بجد، الاستبيانات هي الطريق.", "Games pay a fixed, published reward: no randomness, no \"play and get rich\". To actually earn, the surveys are the way.")}</p>
+    <h3 style="font-size:15px;margin-bottom:8px">${L(lang, "الطريق لأول سحب", "The road to your first payout")}</h3>
+    ${(() => { const a = daysToFirstPayout(), b = daysToFirstPayout({ games: true }); return `
+    <div class="row"><span>${L(lang, "بالحضور اليومي بس", "Showing up every day only")}</span><b>${cnt(a.days, lang, FORMS.day.ar, FORMS.day.en)} · ${egp(a.piasters)} ${L(lang, "جنيه", "EGP")}</b></div>
+    <div class="row"><span>${L(lang, "ومع 3 جولات كل يوم", "Plus three game rounds a day")}</span><b>${cnt(b.days, lang, FORMS.day.ar, FORMS.day.en)} · ${egp(b.piasters)} ${L(lang, "جنيه", "EGP")}</b></div>`; })()}
+    <p class="muted" style="font-size:13px;margin-top:10px">${L(lang, "الأرقام دي محسوبة من سلّم المكافأة وقواعد الألعاب، مش متوسطات. <b>والاستبيانات هي مصدر الكسب الأساسي، وبتفتح قريب.</b>", "These numbers come from the reward ladder and the game rules, not averages. <b>Surveys are the main source of earnings, and they open soon.</b>")}</p>
   </div>
 
   <div class="hint">
@@ -2249,6 +2294,20 @@ function streakReward(streakDays) {
   const i = Math.min(Math.max(0, streakDays), STREAK_LADDER.length - 1);
   return STREAK_LADDER[i];
 }
+// How many days of simply showing up it takes to reach the first payout. Computed from the same
+// ladder and game rules the app pays from, so the number on screen is the number the code enforces:
+// no average, and no rounding in the user's favour.
+function daysToFirstPayout({ games = false } = {}) {
+  const target = pts(MIN_FIRST_WITHDRAW);          // points needed for the first payout
+  const extra = games ? GAME_POINTS_PER_ROUND * GAME_ROUNDS_PER_DAY : 0;
+  let points = 0, days = 0;
+  while (points < target && days < 400) {
+    points += streakReward(days) + extra;           // the reward for day `days + 1`
+    days += 1;
+  }
+  return { days, points, piasters: ptsToPiasters(points) };
+}
+
 const REFERRAL_PCT = 5;
 
 function dayKey(d = new Date()) { return d.toISOString().slice(0, 10); }
