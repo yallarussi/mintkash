@@ -390,12 +390,34 @@ could not be attached to anyone.
 
 ## Deploying
 
+**Step one, in every new task: get the token out of the vault.** Every task agent has its own vault view,
+so a token another task used is not lying around in yours. One command brings it in, and the file it
+writes is private and temporary:
+
 ```bash
-export CLOUDFLARE_API_TOKEN=...        # the token in the vault: "Cloudflare API token - mintkash reliability"
+tools vault write-file --name 'Cloudflare API token - mintkash reliability (D1+Pages+Workers)' \
+  --key password --return-channel app_chat --json
+# -> {"path": "/home/sandbox/.vault/.../password", ...}   read it inside the command, never print it
+```
+
+```bash
+export CLOUDFLARE_API_TOKEN=$(cat /home/sandbox/.vault/.../password)
 export CLOUDFLARE_ACCOUNT_ID=8c551e84b4d76e31e0f0634dee2ad4a7
 export STAGING_TR_SECRET_KEY=...       # the staging TheoremReach secret, for the test postbacks
 ./deploy.sh
+rm -f /home/sandbox/.vault/.../password
 ```
+
+**Do not copy the token into a shared file to save that step.** That is exactly what went wrong on
+2026-12-21: a copy sat in `/tmp/cf-tok2.txt`, its origin stopped being obvious within hours, and the next
+person could not tell whether it was a live credential or a leftover. The vault entry is the single
+source; the file exists for one command and then it is gone.
+
+The token is a **user** vault entry (`is_agent_entry: false`), not an agent's, so it survives the task
+that created it. Its name says "reliability" because that lane created it; the name is a label, not a
+permission.
+
+What the deploy enforces:
 
 What it enforces:
 
