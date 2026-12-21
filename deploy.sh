@@ -369,6 +369,15 @@ if grep -qE 'bauval|atOptions|adsterra' _worker.js game/*.html; then
   exit 1
 fi
 
+# القيد بيتكتب في نفس المكان اللي بيعرّف العمود اللي بيستخدمه، وكل مسار بيبني قاعدة لازم
+# يعدّي عليه. الـworker بيعمل الفهارس وقت التشغيل، و db/schema.sql بيبني قاعدة من الصفر —
+# لو اتنين منهم اختلفوا، القاعدة اللي بتتبني من الملف بتطلع من غير الحماية، في صمت.
+say "schema parity"
+if ! node scripts/check-schema-parity.mjs; then
+  red "a database built from schema.sql would be missing a guard; nothing was deployed"
+  exit 1
+fi
+
 say "staging -> $STAGING_PROJECT"
 build_dist
 deploy_one "$STAGING_PROJECT" main

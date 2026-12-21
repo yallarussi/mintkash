@@ -41,6 +41,12 @@ CREATE TABLE IF NOT EXISTS ledger(
 );
 CREATE INDEX IF NOT EXISTS ledger_user ON ledger(user_id);
 
+-- الحمايتين دول بيمنعوا صرف نفس المرجع مرتين (سحب أو مكافأة لعبة) لو الكود اتصل مرتين
+-- في نفس اللحظة. كانوا موجودين في الـworker بس، فأي قاعدة بتتبني من الملف ده كانت
+-- بتطلع من غيرهم — نفس عيب withdrawals_one_per_day اللي اتصلح في 2d65073.
+CREATE UNIQUE INDEX IF NOT EXISTS ledger_withdraw_once ON ledger(ref) WHERE kind='withdraw';
+CREATE UNIQUE INDEX IF NOT EXISTS ledger_game_once ON ledger(ref) WHERE kind='game';
+
 CREATE TABLE IF NOT EXISTS surveys(
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   user_id INTEGER NOT NULL,
