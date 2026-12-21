@@ -1,0 +1,17 @@
+{
+  "commit": "210b936f",
+  "deployed_at": "2026-12-21T14:01:00+02:00",
+  "by": "deploy lane",
+  "targets": ["app.mintkash.com", "mintkash.com", "mintkash-staging.pages.dev"],
+  "gates": {
+    "guards.mjs": "99/99",
+    "signup-order.mjs": "pass",
+    "proofs-name.mjs": "pass",
+    "check-schema-parity.mjs": "pass",
+    "verify-artifact --dist site": "50/50",
+    "tests/critical.mjs on staging": "pass",
+    "verify-artifact --live mintkash.com": "15/15"
+  },
+  "note": "The live-site parity step inside deploy.sh reported 14 of 32 files stale on the first read; the same check passed immediately after, so it was CDN propagation, not a bad upload.",
+  "schema": 6
+}
