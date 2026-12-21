@@ -596,20 +596,23 @@ Four paths upload something. A gate that lives inside one path is a gate the oth
 that is how an ad unit stayed in the guides template and how the FAQ's JSON-LD question broke the site
 copy gate unnoticed: the app-only runs skipped it every time.
 
-| Gate | `deploy.sh` | `--skip-tests` | `DEPLOY_APP_ONLY=1` | `deploy.sh site` |
-| --- | --- | --- | --- | --- |
-| commit is on `origin/main` | yes | yes | yes | yes |
-| `.dev.vars` is not in the tree | yes | yes | yes | n/a (ships no app files) |
-| site copy gate (`site-check.mjs`) | yes | yes | skipped, says so | yes |
-| proofs name mapping | yes | yes | yes | n/a |
-| signup order | yes | yes | yes | n/a |
-| no ad network in the app | yes | yes | yes | n/a |
-| artifact verified before upload | yes | yes | yes | yes |
-| critical-path tests vs staging | yes | **skipped, loudly** | yes | n/a |
-| login-code caps on a preview build | yes | **skipped** | yes | n/a |
-| production smoke + commit match | yes | yes | yes | n/a |
-| no ad unit on any site page (`AD_EXPECT=none`) | yes | yes | n/a | yes |
-| live verify, then byte-for-byte parity | yes | yes | n/a | yes |
+Each gate is listed with **the function that calls it**. A gate called from "the code next to it" is a
+gate the next path walks past; the caller is part of the gate.
+
+| Gate | Called from | `deploy.sh` | `--skip-tests` | `DEPLOY_APP_ONLY=1` | `deploy.sh site` |
+| --- | --- | --- | --- | --- | --- |
+| commit is on `origin/main` | `require_pushed_commit`, called by the deploy flow and by the `site` case | yes | yes | yes | yes |
+| `.dev.vars` is not in the tree | inline in the deploy flow, before `build_dist` | yes | yes | yes | n/a (ships no app files) |
+| site copy gate (`site-check.mjs`) | `check_site_copy`, called by the deploy flow and by `deploy_site` | yes | yes | skipped, says so | yes |
+| proofs name mapping | inline, next to the other app gates | yes | yes | yes | n/a |
+| signup order | inline, next to the other app gates | yes | yes | yes | n/a |
+| no ad network in the app | inline, next to the other app gates | yes | yes | yes | n/a |
+| artifact verified before upload | `verify_artifact`, and `deploy_one` refuses an unverified directory | yes | yes | yes | yes |
+| critical-path tests vs staging | inline, before the production upload | yes | **skipped with a reason** | yes | n/a |
+| login-code caps on a preview build | inline, before the production upload | yes | **skipped with a reason** | yes | n/a |
+| production smoke + commit match | `settle_commit` then `smoke.mjs`, both before the site ships | yes | yes | yes | n/a |
+| no ad unit on any site page (`AD_EXPECT=none`) | `deploy_site` itself | yes | yes | n/a | yes |
+| live verify, then byte-for-byte parity | `deploy_site` itself | yes | yes | n/a | yes |
 
 Two rules keep this honest:
 
@@ -618,10 +621,21 @@ Two rules keep this honest:
 - **The site copy gate has one home (`check_site_copy`) and every path that ships `site/` calls it.** It
   runs once per process, so the full deploy still fails it before touching staging.
 
-`--skip-tests` is the only path that skips a gate on purpose. It prints a red line saying so, and the
-correct response to seeing it is to run the suite by hand afterwards, not to treat the deploy as
-verified. `deploy.sh rollback` deliberately runs no gates: it is the emergency brake, and a brake that
-asks questions is not a brake.
+`--skip-tests` is the only path that skips a gate on purpose, and it cannot do it quietly any more: it
+refuses to run without `SKIP_REASON="why the suite cannot run"`, and it writes a `deploy_skipped_tests`
+row into the production events table with the commit, the reason, the host and which gates it skipped.
+Check for it in the daily pass:
+
+```sql
+SELECT created_at, meta FROM events WHERE name='deploy_skipped_tests' ORDER BY id DESC LIMIT 5;
+```
+
+It is kept rather than deleted on purpose. Removing it would not remove the need; it would move the
+emergency fix to `wrangler pages deploy` by hand, which skips every gate in this table and leaves no
+trace at all. A hatch that is visible and named is safer than a hole nobody wrote down.
+
+`deploy.sh rollback` deliberately runs no gates: it is the emergency brake, and a brake that asks
+questions is not a brake.
 
 ## Secrets and renewal
 

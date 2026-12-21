@@ -86,6 +86,22 @@ check_site_copy() {
   fi
 }
 
+# Deploys that skip a gate have to be visible where the daily checks look, not only in a terminal
+# nobody kept. This writes one row into the production events table.
+PROD_D1_ID="${PROD_D1_ID:-2002ee11-86be-43f3-ab7e-f4f9a6b18511}"
+log_deploy_event() { # name json-meta
+  local name="$1" meta="$2" payload
+  payload=$(jq -nc --arg n "$name" --arg m "$meta" \
+    --arg at "$(date -u +%Y-%m-%dT%H:%M:%S.000Z)" \
+    '{sql: "INSERT INTO events(user_id,name,meta,created_at) VALUES(NULL,?1,?2,?3)", params: [$n, $m, $at]}')
+  if ! curl -s -X POST \
+      "https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/d1/database/${PROD_D1_ID}/query" \
+      -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" -H 'content-type: application/json' \
+      --data "$payload" | jq -e '.success == true' >/dev/null; then
+    red "could not write the $name event to the production log; the deploy continues"
+  fi
+}
+
 settle_commit() { # url commit -> 0 when two reads five seconds apart agree
   local url="$1" commit="$2" i live
   for i in $(seq 1 12); do
@@ -303,6 +319,14 @@ say "deploying $COMMIT  $MSG"
 
 require_pushed_commit
 
+# --skip-tests is the one way past a gate on purpose. It now needs a reason, and the reason goes into
+# the production log: a path that skips a gate with no trace is a path nobody knows about.
+if [ "${1:-deploy}" = "--skip-tests" ] && [ -z "${SKIP_REASON:-}" ]; then
+  red "--skip-tests needs a reason: SKIP_REASON=\"why the suite cannot run\" ./deploy.sh --skip-tests"
+  red "Nothing was deployed."
+  exit 2
+fi
+
 # A .dev.vars in the directory would be uploaded as a public asset. Never ship it.
 if [ -f .dev.vars ]; then
   red "Refusing to deploy: .dev.vars is in this directory and Pages would publish it as a public file,"
@@ -352,7 +376,11 @@ wait_for_commit "$STAGING_URL" "$STAGING_PROJECT" "$COMMIT" || { red "staging di
 green "staging is live on $COMMIT"
 
 if [ "${1:-deploy}" = "--skip-tests" ]; then
-  red "SKIPPING THE TEST GATE (--skip-tests). Recording it in the deploy log."
+  red "SKIPPING THE TEST GATE (--skip-tests): ${SKIP_REASON}"
+  log_deploy_event deploy_skipped_tests \
+    "$(jq -nc --arg c "$COMMIT" --arg r "$SKIP_REASON" --arg h "$(hostname 2>/dev/null || echo unknown)" \
+        --arg u "${USER:-unknown}" '{commit:$c, reason:$r, host:$h, user:$u, skipped:["critical-path tests","login-code caps"]}')"
+  red "recorded as deploy_skipped_tests in the production events table"
 else
   need STAGING_TR_SECRET_KEY STAGING_ADMIN_TOKEN
   say "critical-path tests against staging, commit $COMMIT"
