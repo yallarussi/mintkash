@@ -105,7 +105,7 @@ const SITE_ROUTES = [
   { path: "/", file: "index.html", marker: "MintKash · نقاط من استبيانات قصيرة وألعاب بسيطة" },
   { path: "/en/", file: "en/index.html", marker: "MintKash · Points from short surveys and simple games" },
   { path: "/faq/", file: "faq/index.html", marker: "أسئلة شائعة · MintKash" },
-  { path: "/app/", file: "app/index.html", marker: "تطبيق MintKash على أندرويد" },
+  { path: "/app/", file: "app/index.html", marker: "التطبيق · MintKash" },
   { path: "/contact/", file: "contact/index.html", marker: "تواصل معنا · MintKash" },
   { path: "/terms/", file: "terms/index.html", marker: "شروط الاستخدام · MintKash" },
   { path: "/privacy/", file: "privacy/index.html", marker: "سياسة الخصوصية · MintKash" },
