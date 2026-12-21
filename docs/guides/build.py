@@ -129,18 +129,10 @@ HEAD = """<!doctype html>
 <div class="shell doc">
 """
 
-# The banner unit belongs in the generated page, not in a step someone remembers after the build.
-# A rebuild that drops it costs revenue silently, which is why deploy.sh checks for it before upload.
-# This key must equal AD_KEY in deploy.sh; the ad-slot check fails the deploy if they drift apart.
-AD_KEY = "00b0e1202d45dc9b8a2254b54bf39123"
-AD_SLOT = ('<div class="ad-slot"><div class="ad-inner"><script>\n'
-           "  atOptions = { 'key' : '%s', 'format' : 'iframe', 'height' : 50, 'width' : 320, "
-           "'params' : {} };\n"
-           '</script>\n'
-           '<script data-cfasync="false" src="https://bauval.org/22/%s"></script></div></div>' % (AD_KEY, AD_KEY))
-
+# No ad unit in the generated pages. The banner used to be built in here, so every rebuild of the
+# guides put it back on the site even after the pages had been stripped by hand. Ads are off until
+# Basel names the categories he will run; deploy.sh (AD_EXPECT=none) fails the upload if one returns.
 FOOT = """</div>
-""" + AD_SLOT + """
 </main>
 <footer class="site-foot">
   <div class="shell">

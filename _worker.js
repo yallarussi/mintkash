@@ -510,8 +510,10 @@ const statusPill = (st, lang) => {
     pending: [L(lang, "مطلوب", "Requested"), ""],
     approved: [L(lang, "اتوافق عليه", "Approved"), ""],
     paid: [L(lang, "اتدفع", "Paid"), ""],
-    failed: [L(lang, "فشل", "Failed"), "bad"],
-    rejected: [L(lang, "فشل", "Failed"), "bad"],
+    // Both stored states read «مرفوض» to the user: the request was refused. The stored value stays
+    // `failed` so nothing in the ledger or the payout history changes.
+    failed: [L(lang, "مرفوض", "Rejected"), "bad"],
+    rejected: [L(lang, "مرفوض", "Rejected"), "bad"],
   };
   const [label, cls] = map[st] || [st, ""];
   return `<span class="pill ${cls}">${label}</span>`;
