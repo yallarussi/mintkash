@@ -223,7 +223,7 @@ async function ensureSchema(db) {
     "ALTER TABLE game_sessions ADD COLUMN game TEXT",
     "ALTER TABLE users ADD COLUMN points INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE withdrawals ADD COLUMN full_name TEXT",
-    "ALTER TABLE withdrawals ADD COLUMN proofs_opt_in INTEGER NOT NULL DEFAULT 1",
+    "ALTER TABLE withdrawals ADD COLUMN proofs_opt_in INTEGER NOT NULL DEFAULT 0",
     "ALTER TABLE withdrawals ADD COLUMN fail_reason TEXT",
     "ALTER TABLE withdrawals ADD COLUMN day TEXT",
     "ALTER TABLE tr_orphans ADD COLUMN reason TEXT",
@@ -1742,10 +1742,10 @@ function withdrawPage(stats, list, msg = "", ok = false, lang = "ar") {
       <label>${L(lang, "الاسم بالكامل زي ما هو على الحساب", "Full name as registered on that account")}</label>
       <input name="full_name" required placeholder="${L(lang, "الاسم الثلاثي", "Full name")}" ${canRequest ? "" : "disabled"}>
       <label style="display:flex;gap:9px;align-items:flex-start;font-weight:600;margin-top:16px">
-        <input type="checkbox" name="show_proof" value="1" checked style="width:auto;margin-top:5px">
+        <input type="checkbox" name="show_proof" value="1" style="width:auto;margin-top:5px">
         <span class="muted" style="font-size:13px">${L(lang,
-          "اعرض سحبي في صفحة الإثباتات: اسمي الأول وحرف من اسم العيلة، المبلغ، والتاريخ. مش بنعرض رقم محفظتك ولا إيميلك.",
-          "Show my payout on the proofs page: my first name and one initial, the amount and the date. Your wallet number and email are never shown.")}</span>
+          "موافق إن سحبي يظهر في صفحة الإثباتات باسمي الأول وحرف من اسم العيلة، جنب المبلغ والتاريخ. من غير ما تعلّم هنا، السحب بيظهر من غير اسم خالص. مش بنعرض رقم محفظتك ولا إيميلك في الحالتين.",
+          "I agree to show my payout on the proofs page with my first name and one initial, next to the amount and the date. Without ticking this, the payout appears with no name at all. Your wallet number and email are never shown either way.")}</span>
       </label>
       <button type="submit" ${canRequest ? "" : "disabled"}>${L(lang, "ابعت طلب السحب", "Send the payout request")}</button>
       <script>(function(){var i=document.querySelector('input[name=amount]'),o=document.getElementById('mk-net');
@@ -1981,17 +1981,23 @@ function pointsPage(lang = "ar") {
   </div>`, "", lang);
 }
 
+// What a payout shows on the public proofs page. Anonymous by default: a name appears only where
+// the account holder ticked the consent box on their own withdrawal request, and never in full.
+function proofDisplay(fullName, optIn) {
+  if (!optIn) return null;
+  const parts = String(fullName || "").trim().split(/\s+/).filter(Boolean);
+  return parts.length ? `${parts[0]}${parts[1] ? " " + parts[1][0] + "." : ""}` : null;
+}
+
 async function proofsData(env) {
   const rows = await env.DB.prepare(
-    `SELECT w.amount, w.method, w.created_at, w.decided_at, w.full_name
+    `SELECT w.amount, w.method, w.created_at, w.decided_at, w.full_name,
+            COALESCE(w.proofs_opt_in,0) AS opt_in
        FROM withdrawals w JOIN users u ON u.id=w.user_id
-      WHERE w.status='paid' AND COALESCE(w.proofs_opt_in,1)=1 AND COALESCE(u.status,'active')!='qa'
+      WHERE w.status='paid' AND COALESCE(u.status,'active')!='qa'
       ORDER BY w.decided_at DESC LIMIT 60`
   ).all();
-  const list = (rows.results || []).map((r) => {
-    const parts = String(r.full_name || "").trim().split(/\s+/).filter(Boolean);
-    return { ...r, display: parts.length ? `${parts[0]}${parts[1] ? " " + parts[1][0] + "." : ""}` : "MintKash" };
-  });
+  const list = (rows.results || []).map((r) => ({ ...r, display: proofDisplay(r.full_name, r.opt_in) }));
   const totals = list.reduce((a, r) => ({ count: a.count + 1, sum: a.sum + r.amount }), { count: 0, sum: 0 });
   return { list, totals };
 }
@@ -2008,7 +2014,7 @@ function proofsPage(list, totals, lang = "ar") {
   </div>
   <div class="card">
     ${list.length ? list.map((r) => `<div class="proof">
-      <div><div class="who">${r.display}</div>
+      <div><div class="who">${r.display || L(lang, "مستخدم", "User")}</div>
       <div class="muted" style="font-size:12.5px">${arDate(r.decided_at || r.created_at, lang)} · ${methodLabel(r.method, lang)}</div></div>
       <div class="amt">${egp(r.amount)} ${L(lang, "جنيه", "EGP")}</div></div>`).join("")
       : `<div style="text-align:center;padding:22px 8px">
@@ -2019,8 +2025,8 @@ function proofsPage(list, totals, lang = "ar") {
           "We will not pad this page with invented names or numbers. The first real payout appears here when it happens.")}</p></div>`}
   </div>
   <p class="muted" style="font-size:12.5px">${L(lang,
-    "بنعرض الاسم الأول وحرف واحد من اسم العيلة بس، وبعد موافقة صاحب السحبة. المبالغ والتواريخ زي ما هي.",
-    "We show a first name and one initial only, and only with the account holder's consent. Amounts and dates are exact.")}</p>`, "", lang);
+    "السحوبات بتظهر من غير أسماء: المبلغ والتاريخ بس. الاسم الأول وحرف واحد من اسم العيلة بيظهروا في حالة واحدة — إن صاحب السحبة يكون علّم بنفسه على الموافقة وقت ما طلب السحب. مفيش موافقة، مفيش اسم.",
+    "Payouts appear with no names: the amount and the date only. A first name and one initial appear in one case - the account holder ticked the consent box themselves when they asked for that payout. No consent, no name.")}</p>`, "", lang);
 }
 
 function offersWallPage(stats, lang = "ar") {
@@ -2904,3 +2910,5 @@ async function handle(request, env, ctx) {
   if (asset.status === 404) return html(notFoundPage(), 404);
   return asset;
 }
+
+export { proofDisplay };

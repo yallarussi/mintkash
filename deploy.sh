@@ -254,9 +254,16 @@ if [ "${DEPLOY_APP_ONLY:-0}" = "1" ]; then
 else
   say "site copy gate"
   if ! node scripts/site-check.mjs site; then
-    red "site copy states a condition that can change; nothing was deployed"
+    red "site copy states a condition that can change, or promises a real user's name; nothing was deployed"
     exit 1
   fi
+
+# This one is about the app's own proofs page, so it runs on every deploy.
+say "proofs name mapping"
+if ! node tests/proofs-name.mjs; then
+  red "a payout could show a name without consent; nothing was deployed"
+  exit 1
+fi
 fi
 
 say "staging -> $STAGING_PROJECT"

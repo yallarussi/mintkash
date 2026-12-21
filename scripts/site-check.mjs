@@ -19,7 +19,7 @@
  *   node scripts/site-check.mjs [site]
  * Exit 0 = clean, 1 = a page claims a state.
  */
-import { readFileSync, readdirSync, statSync } from "node:fs";
+import { readFileSync, readdirSync, statSync, existsSync } from "node:fs";
 import { join, relative } from "node:path";
 
 const SITE = process.argv[2] || "site";
@@ -60,6 +60,13 @@ const ALLOWED = [
   /\bopen request\b|\bavailable balance\b/i,
 ];
 
+// Promising to publish a real user's name. The proofs page is public, so a name is opt-in and
+// anonymous by default; copy that promises a name is a privacy commitment nobody agreed to.
+const NAME_PROMISE = [
+  [new RegExp(`(بالاسم الأول|باسمه الأول|اسمه الأول|الاسم الأول والمبلغ)`), "السحب بيظهر من غير اسم؛ الاسم بس بموافقة صاحبه"],
+  [/\b(with a first name|by first name|their first name|first name and the amount)\b/i, "payouts show no name; a name only with that person's consent"],
+];
+
 // The other direction: true today, stale the day it opens. Not fatal, but worth revisiting.
 const UNAVAILABILITY = [
   [new RegExp(`(?<![${AR}])(بيتجهز|بيتبني|لسه مقفول|مقفول|مقفولة|قيد التنفيذ|مش جاهز)(?![${AR}])`), "لسه مش جاهز"],
@@ -85,8 +92,15 @@ let failures = 0;
 let warnings = 0;
 let checked = 0;
 
-for (const file of walk(SITE)) {
+const files = walk(SITE);
+// The app's pages are strings inside the worker, so its copy is checked in the same pass.
+if (existsSync("_worker.js")) files.push("_worker.js");
+
+for (const file of files) {
   checked++;
+  // The worker is code, not copy: "open" there is a keyword, a key or a variable. Only the
+  // name-promise rule applies to it, because that is a promise the app makes in its own strings.
+  const isWorker = file === "_worker.js";
   const lines = readFileSync(file, "utf8").split("\n");
   const rel = relative(process.cwd(), file);
 
@@ -98,7 +112,7 @@ for (const file of walk(SITE)) {
     for (const s of sentences(text)) {
       const isQuestion = /[?؟]\s*(<\/[^>]+>\s*)*$/.test(s);
 
-      for (const [re, advice] of STATE_CLAIMS) {
+      for (const [re, advice] of isWorker ? [] : STATE_CLAIMS) {
         const m = re.exec(s);
         if (!m || isQuestion) continue;
         const before = s.slice(0, m.index);
@@ -108,7 +122,14 @@ for (const file of walk(SITE)) {
         console.log(`FAIL ${rel}:${i + 1}  «${m[0]}»  → ${advice}`);
       }
 
-      for (const [re, advice] of UNAVAILABILITY) {
+      for (const [re, advice] of NAME_PROMISE) {
+        const m = re.exec(s);
+        if (!m) continue;
+        failures++;
+        console.log(`FAIL ${rel}:${i + 1}  «${m[0]}»  → ${advice}`);
+      }
+
+      for (const [re, advice] of isWorker ? [] : UNAVAILABILITY) {
         const m = re.exec(s);
         if (!m) continue;
         warnings++;
@@ -123,7 +144,7 @@ if (!checked) {
   process.exit(1);
 }
 if (failures) {
-  console.log(`\n${failures} sentence(s) claim the system is up. Nothing was deployed.`);
+  console.log(`\n${failures} sentence(s) claim the system is up, or promise a real user's name. Nothing was deployed.`);
   process.exit(1);
 }
-console.log(`ok: ${checked} pages, no state claims${warnings ? ` (${warnings} unavailability note(s) above)` : ""}`);
+console.log(`ok: ${checked} files, no state or name claims${warnings ? ` (${warnings} unavailability note(s) above)` : ""}`);
