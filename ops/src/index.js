@@ -468,7 +468,8 @@ async function collect(env) {
   }
 
   snapshot.checks.counts = await env.DB.prepare(
-    "SELECT (SELECT COUNT(*) FROM users) AS users, (SELECT COUNT(*) FROM surveys) AS surveys, " +
+    "SELECT (SELECT COUNT(*) FROM users WHERE COALESCE(status,'active')<>'qa') AS users, " +
+    "(SELECT COUNT(*) FROM surveys) AS surveys, " +
     "(SELECT COUNT(*) FROM withdrawals WHERE status IN ('requested','pending')) AS openPayouts, " +
     "(SELECT COALESCE(SUM(delta),0) FROM ledger) AS outstandingPiasters"
   ).first();

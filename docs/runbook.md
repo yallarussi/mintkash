@@ -172,14 +172,19 @@ with the provider refusing and once accepting. It is part of the deploy gate, so
 the old order fails the deploy instead of reaching production. It needs no network and no staging.
 
 **User id 14 is that row and is not a user.** It stays in the table as a record of the bug rather than
-being deleted, so any count of people must exclude it:
+being deleted, and it carries `status='qa'` - the marker the seeded staging accounts already use and the
+public proofs page already filters on. The admin dashboard, `/api/health` and the ops watcher all count
+`COALESCE(status,'active')<>'qa'`, so id 14 is out of every count of people:
 
 ```sql
-SELECT COUNT(*) FROM users WHERE id <> 14 AND email_verified = 1;
+-- people, as the platform reports them
+SELECT COUNT(*) FROM users WHERE COALESCE(status,'active')<>'qa';
+-- accounts that can never verify, for comparison
+SELECT id, email, status, created_at FROM users WHERE COALESCE(status,'active')='qa';
 ```
 
-Every account created from now on either received a code or never came into being, so no other id needs
-this treatment.
+Any account created for testing in production gets `status='qa'` for the same reason. Every real signup
+from now on either received a code or never came into being, so no other id needs special treatment.
 
 ### Every cap, what it counts, and where it lives
 

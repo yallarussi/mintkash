@@ -1619,8 +1619,8 @@ async function handleAdmin(env, request, url) {
       <b>${egp(w.amount)} جنيه <span class="muted" dir="ltr" style="font-size:11px">${w.paid_ref || ""}</span></b></div>`).join("") || `<p class="muted">مفيش مدفوعات.</p>`;
 
   const counts = await env.DB.prepare(
-    `SELECT (SELECT COUNT(*) FROM users) AS users,
-            (SELECT COUNT(*) FROM users WHERE email_verified=1) AS verified,
+    `SELECT (SELECT COUNT(*) FROM users WHERE COALESCE(status,'active')<>'qa') AS users,
+            (SELECT COUNT(*) FROM users WHERE email_verified=1 AND COALESCE(status,'active')<>'qa') AS verified,
             (SELECT COUNT(*) FROM surveys) AS surveys,
             (SELECT COUNT(*) FROM withdrawals WHERE status IN ('requested','pending')) AS pending,
             (SELECT COALESCE(SUM(amount),0) FROM withdrawals WHERE status='paid') AS paid_sum,
@@ -2226,7 +2226,8 @@ async function handleHealth(env) {
     const ev = await env.DB.prepare("SELECT MAX(created_at) AS t FROM events WHERE name='tr_postback'").first();
     const cr = await env.DB.prepare("SELECT MAX(created_at) AS t FROM surveys").first();
     const c = await env.DB.prepare(
-      "SELECT (SELECT COUNT(*) FROM users) AS users, (SELECT COUNT(*) FROM surveys) AS surveys, " +
+      "SELECT (SELECT COUNT(*) FROM users WHERE COALESCE(status,'active')<>'qa') AS users, " +
+      "(SELECT COUNT(*) FROM surveys) AS surveys, " +
       "(SELECT COUNT(*) FROM withdrawals WHERE status IN ('requested','pending')) AS openPayouts"
     ).first();
     out.lastPostbackAt = (ev && ev.t) || null;
