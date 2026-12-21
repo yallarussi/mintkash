@@ -290,6 +290,14 @@ if ! node tests/signup-order.mjs; then
   exit 1
 fi
 
+# No ad network inside the app. The same network served a gambling ad and fake browser
+# notifications on yallarussi, and the app is the surface a signed-in user sits inside.
+say "no ad network in the app"
+if grep -qE 'bauval|atOptions|adsterra' _worker.js game/*.html; then
+  red "an ad network is back in the app; nothing was deployed"
+  exit 1
+fi
+
 say "staging -> $STAGING_PROJECT"
 build_dist
 deploy_one "$STAGING_PROJECT" main

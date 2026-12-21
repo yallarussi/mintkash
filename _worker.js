@@ -849,8 +849,6 @@ function dashboardPage(u, stats, withdrawals, daily, env, tasks, lang = "ar") {
   })();
   </script>
 
-  ${adBanner(env)}
-
   <form method="post" action="/api/logout" style="margin-top:18px">
     <button style="background:#fff;color:var(--muted);border:1px solid var(--line)">${L(lang, "خروج", "Sign out")}</button>
   </form>`, "", lang);
@@ -1100,29 +1098,9 @@ async function handleGameFinish(env, request, userId) {
 // سكربت مشترك بيتحقن في كل لعبة: تسجيل النتيجة + الإعلان البيني
 function gameBoot(env, token, slug, lang) {
   const cfg = gameCfg(slug);
-  const payload = { token, game: slug, lang: lang === "en" ? "en" : "ar", adKey: env.ADSTERRA_BANNER_KEY || null, to: "/game/" + slug, claimAfter: cfg.claimAfter || 0, perRound: GAME_POINTS_PER_ROUND };
+  // No adKey: the between-games interstitial is gated on it, and the app serves no ads.
+  const payload = { token, game: slug, lang: lang === "en" ? "en" : "ar", adKey: null, to: "/game/" + slug, claimAfter: cfg.claimAfter || 0, perRound: GAME_POINTS_PER_ROUND };
   return "<script>window.MK_GAME=" + JSON.stringify(payload) + ";</script>\n" + GAME_BOOT_JS + "\n";
-}
-
-function adBanner(env) {
-  if (!env.ADSTERRA_BANNER_KEY) return "";
-  const key = String(env.ADSTERRA_BANNER_KEY);
-  return `<div id="mk-ad-wrap" style="display:flex;justify-content:center;margin:16px 0 6px">
-  <div id="mk-ad-slot" style="width:320px;max-width:100%;min-height:50px;overflow:hidden"></div>
-</div>
-<script>window.atOptions={key:${JSON.stringify(key)},format:'iframe',height:50,width:320,params:{}};</script>
-<script async data-cfasync="false" src="https://bauval.org/22/${key}"></script>
-<script>
-(function(){
-  // لو الشبكة مرجّعتش إعلان، اقفل الفراغ بدل ما يبان مكان فاضي
-  setTimeout(function(){
-    var wrap = document.getElementById('mk-ad-wrap');
-    if (!wrap) return;
-    var got = document.querySelector('iframe[allowtransparency]');
-    if (!got) wrap.style.display = 'none';
-  }, 3500);
-})();
-</script>`;
 }
 
 function playPage(env, g) {
@@ -1146,9 +1124,7 @@ function playPage(env, g) {
     <a class="chip on" href="/game/${slug}" style="display:block;text-align:center;margin-top:12px">العب · ${per} نقاط للجولة</a></div>`;
   }).join("");
   return shell("العب · MintKash", `
-  ${nav("play")}
-  ${adBanner(env)}
-  <div class="card">
+  ${nav("play")}  <div class="card">
     <div class="muted">بدل الألعاب النهاردة</div>
     <div class="balance">${left} <span style="font-size:16px;color:var(--muted)">من ${GAME_ROUNDS_PER_DAY} جولات باقية</span></div>
     <div class="muted" style="font-size:15px">${per} نقاط للجولة · أقصى ${maxPts} نقطة في اليوم (${egp(ptsToPiasters(maxPts))} جنيه)</div>
@@ -1178,8 +1154,7 @@ function adInterstitialPage(env, to) {
   return shell("إعلان · MintKash", `
   <div style="text-align:center;padding-top:8px">
     <p class="muted" style="font-size:13px">فاصل قصير، وبعدين نرجّعك للعب.</p>
-    ${adBanner(env)}
-    <a class="chip on" href="${safe}" style="display:inline-block;margin-top:16px;padding:12px 26px">كمّل اللعب</a>
+      <a class="chip on" href="${safe}" style="display:inline-block;margin-top:16px;padding:12px 26px">كمّل اللعب</a>
     <p class="muted" id="mk-back" style="font-size:12.5px;margin-top:10px">هنرجعك للّعب بعد 4 ثانية</p>
   </div>
   <script>

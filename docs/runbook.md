@@ -572,6 +572,24 @@ email with a different phone answers 409 and never shows the code field, and the
 the seeded one on screen. Both accounts are `status='qa'` (hidden from the public proofs page) and carry
 "seed-test" in the address so they can never be mistaken for real users.
 
+## What the app does not have yet
+
+Two things are true on 21 December 2026 and are recorded here rather than fixed, because both are
+product decisions, not defects:
+
+**The offers catalogue is empty.** `SELECT COUNT(*) FROM offers` returns 0 in production. `/discover`
+therefore shows the empty state, and a signed-in user has nothing to complete. The `DEMO_OFFERS`
+constant in `_worker.js` (four sample cards, 900-4,000 points) is never read by any route, so it has
+never rendered - the demo-offer copy fix on 21 December was about code that could render, not a page
+that was showing a false promise. Until a real offer provider is connected, the app can pay out points
+from games and the daily bonus only, and there is no survey revenue behind them.
+
+**The app serves no ads, on purpose.** `ADSTERRA_BANNER_KEY` was removed from the production project on
+21 December and the banner code deleted from `_worker.js`, the same day the three marketing sites were
+stripped. The network had served a gambling ad (MELBET) and fake browser-notification ads on
+yallarussi. The deploy gate now fails if `bauval`, `atOptions` or `adsterra` reappears in `_worker.js`
+or `game/*.html`. Ads come back only when Basel names the categories he is willing to run.
+
 ## Secrets and renewal
 
 | Secret | Where | Renewal |
