@@ -41,6 +41,18 @@ if (!TR_SECRET) {
   process.exit(2);
 }
 
+// This suite creates accounts, credits points, requests payouts and reverses them. Against production
+// it writes to real data, and a signed postback it sends is signed with whatever secret it was given -
+// on 21 December a probe signed with the production secret landed in the production database. A test
+// runner that can be pointed at production will eventually be pointed at production.
+if (/^https:\/\/app\.mintkash\.com/i.test(BASE) && process.env.ALLOW_PROD_TESTS !== "1") {
+  console.error("Refusing to run against production: " + BASE);
+  console.error("These tests create accounts, credit points and move payouts. Use staging:");
+  console.error("  BASE=https://mintkash-staging.pages.dev TR_SECRET_KEY=... ADMIN_TOKEN=... node tests/critical.mjs");
+  console.error("If you really mean to run them against production, set ALLOW_PROD_TESTS=1.");
+  process.exit(2);
+}
+
 let failures = 0;
 let checks = 0;
 function check(name, ok, detail = "") {
@@ -488,8 +500,18 @@ async function main() {
     !!loser && loser.status === 303 && /24 hours|24 ساعة/.test(loserMsg), `${loser && loser.status} ${loserMsg}`);
 
   section("the monthly payout cap");
-  const capU = await newUser("cap");
+  // The section needs one credit bigger than the monthly cap, which only an environment with a raised
+  // postback ceiling allows. Staging has TR_MAX_POINTS at 250,000; production refuses anything above
+  // 6,000 with over_cap, which is the guard working. Against production this section cannot run, and
+  // saying so is the honest result - failing would blame the code for a test that cannot be built here.
   const capPoints = Math.ceil((MONTHLY_CAP_PIASTERS + 200000) / PIASTERS_PER_POINT);
+  const ceiling = Number(TR_CAPS.maxPoints) || 0;
+  if (ceiling && capPoints > ceiling) {
+    console.log(`SKIP  the monthly cap cannot be tested here: it needs one ${capPoints}-point credit and ` +
+      `this environment's postback ceiling is ${ceiling}. That ceiling is the guard doing its job. ` +
+      `Run the suite against staging, whose ceiling is raised for exactly this.`);
+  } else {
+  const capU = await newUser("cap");
   const capCredit = await creditViaPostback(capU.id, capPoints);
   check("a balance above the cap can be credited", capCredit.json && capCredit.json.status === "credited",
     JSON.stringify(capCredit.json).slice(0, 140) + sigHint(capCredit));
@@ -502,6 +524,7 @@ async function main() {
   const capMsg = decodeURIComponent(String(overCap.location || ""));
   check("a request above the monthly cap is refused for that reason",
     overCap.status === 303 && /cap|سقف/.test(capMsg), capMsg || `status ${overCap.status}`);
+  }
 
   section("a reversal after the money has gone out");
   const f = await newUser("f");
