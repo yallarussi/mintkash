@@ -590,6 +590,39 @@ stripped. The network had served a gambling ad (MELBET) and fake browser-notific
 yallarussi. The deploy gate now fails if `bauval`, `atOptions` or `adsterra` reappears in `_worker.js`
 or `game/*.html`. Ads come back only when Basel names the categories he is willing to run.
 
+## Which gate runs on which path
+
+Four paths upload something. A gate that lives inside one path is a gate the other paths walk past, and
+that is how an ad unit stayed in the guides template and how the FAQ's JSON-LD question broke the site
+copy gate unnoticed: the app-only runs skipped it every time.
+
+| Gate | `deploy.sh` | `--skip-tests` | `DEPLOY_APP_ONLY=1` | `deploy.sh site` |
+| --- | --- | --- | --- | --- |
+| commit is on `origin/main` | yes | yes | yes | yes |
+| `.dev.vars` is not in the tree | yes | yes | yes | n/a (ships no app files) |
+| site copy gate (`site-check.mjs`) | yes | yes | skipped, says so | yes |
+| proofs name mapping | yes | yes | yes | n/a |
+| signup order | yes | yes | yes | n/a |
+| no ad network in the app | yes | yes | yes | n/a |
+| artifact verified before upload | yes | yes | yes | yes |
+| critical-path tests vs staging | yes | **skipped, loudly** | yes | n/a |
+| login-code caps on a preview build | yes | **skipped** | yes | n/a |
+| production smoke + commit match | yes | yes | yes | n/a |
+| no ad unit on any site page (`AD_EXPECT=none`) | yes | yes | n/a | yes |
+| live verify, then byte-for-byte parity | yes | yes | n/a | yes |
+
+Two rules keep this honest:
+
+- **Every path that uploads calls `require_pushed_commit`.** Seven commits went live on 21 December that
+  had never been pushed; the site was right and `main` still had the ad unit in the template.
+- **The site copy gate has one home (`check_site_copy`) and every path that ships `site/` calls it.** It
+  runs once per process, so the full deploy still fails it before touching staging.
+
+`--skip-tests` is the only path that skips a gate on purpose. It prints a red line saying so, and the
+correct response to seeing it is to run the suite by hand afterwards, not to treat the deploy as
+verified. `deploy.sh rollback` deliberately runs no gates: it is the emergency brake, and a brake that
+asks questions is not a brake.
+
 ## Secrets and renewal
 
 | Secret | Where | Renewal |

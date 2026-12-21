@@ -53,6 +53,39 @@ previous_deployment() { # project
     | jq -r --arg live "$live" '[.result[] | select(.id != $live)][0].id // empty'
 }
 
+# A deploy whose commit is not on the remote is a deploy nobody else can find, review or roll back to.
+# On 21 December the app and the site went live on seven local commits that had never been pushed: the
+# live site was correct while the shared tree still carried the ad unit, so anyone building on main
+# would have put it back. Every path that uploads calls this, including `deploy.sh site`.
+require_pushed_commit() {
+  if [ "${ALLOW_UNPUSHED:-0}" = "1" ]; then
+    red "ALLOW_UNPUSHED=1: deploying a commit that may not be on the remote"
+    return 0
+  fi
+  say "the commit is on the remote"
+  if ! git fetch --quiet origin main; then
+    red "cannot reach origin, so the commit cannot be verified. Nothing was deployed."
+    exit 1
+  fi
+  if ! git merge-base --is-ancestor HEAD origin/main; then
+    red "HEAD $(git rev-parse --short HEAD) is not on origin/main. Push it first; nothing was deployed."
+    exit 1
+  fi
+  green "$(git rev-parse --short HEAD) is on origin/main"
+}
+
+# The marketing copy gate. It guards site/, so the app-only path skips it - but every path that ships
+# site/ runs it, including `deploy.sh site`, which used to ship the tree with no copy check at all.
+check_site_copy() {
+  [ "${SITE_COPY_CHECKED:-0}" = "1" ] && return 0
+  SITE_COPY_CHECKED=1
+  say "site copy gate"
+  if ! node "$(cd "$(dirname "$0")" && pwd)/scripts/site-check.mjs" site; then
+    red "site copy states a condition that can change, or promises a real user's name; nothing was deployed"
+    exit 1
+  fi
+}
+
 settle_commit() { # url commit -> 0 when two reads five seconds apart agree
   local url="$1" commit="$2" i live
   for i in $(seq 1 12); do
@@ -170,6 +203,7 @@ deploy_site() {
     | jq -r '.result.canonical_deployment.id // empty')
   echo "mintkash.com is currently serving ${before:0:8}"
 
+  check_site_copy
   verify_artifact "$SITE_DIST" site
 
   # Ads are off on this site until the allowed categories are decided (2026-12-21: a gambling ad and a
@@ -239,6 +273,7 @@ case "${1:-deploy}" in
     need CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID
     COMMIT=$(git rev-parse HEAD)
     MSG=$(git log -1 --pretty=%s | cut -c1-120)
+    require_pushed_commit
     SITE_DIST=$(mktemp -d)
     cp -a "$(cd "$(dirname "$0")" && pwd)/site/." "$SITE_DIST"/
     deploy_site
@@ -266,24 +301,7 @@ COMMIT=$(git rev-parse HEAD)
 MSG=$(git log -1 --pretty=%s | cut -c1-120)
 say "deploying $COMMIT  $MSG"
 
-# A deploy whose commit is not on the remote is a deploy nobody else can find, review or roll back to.
-# On 21 December the app and the site went live on seven local commits that had never been pushed: the
-# live site was correct while the shared tree still carried the ad unit, so anyone building on main
-# would have put it back. The deploy is the wrong place to discover that.
-if [ "${ALLOW_UNPUSHED:-0}" = "1" ]; then
-  red "ALLOW_UNPUSHED=1: deploying a commit that may not be on the remote"
-else
-  say "the commit is on the remote"
-  if ! git fetch --quiet origin main; then
-    red "cannot reach origin, so the commit cannot be verified. Nothing was deployed."
-    exit 1
-  fi
-  if ! git merge-base --is-ancestor HEAD origin/main; then
-    red "HEAD $(git rev-parse --short HEAD) is not on origin/main. Push it first; nothing was deployed."
-    exit 1
-  fi
-  green "$(git rev-parse --short HEAD) is on origin/main"
-fi
+require_pushed_commit
 
 # A .dev.vars in the directory would be uploaded as a public asset. Never ship it.
 if [ -f .dev.vars ]; then
@@ -300,11 +318,7 @@ fi
 if [ "${DEPLOY_APP_ONLY:-0}" = "1" ]; then
   say "site copy gate: skipped, this run does not deploy the site"
 else
-  say "site copy gate"
-  if ! node scripts/site-check.mjs site; then
-    red "site copy states a condition that can change, or promises a real user's name; nothing was deployed"
-    exit 1
-  fi
+  check_site_copy
 fi
 
 # The two gates below are about the app, and an app-only run still ships _worker.js, so they run on
