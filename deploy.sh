@@ -252,6 +252,25 @@ COMMIT=$(git rev-parse HEAD)
 MSG=$(git log -1 --pretty=%s | cut -c1-120)
 say "deploying $COMMIT  $MSG"
 
+# A deploy whose commit is not on the remote is a deploy nobody else can find, review or roll back to.
+# On 21 December the app and the site went live on seven local commits that had never been pushed: the
+# live site was correct while the shared tree still carried the ad unit, so anyone building on main
+# would have put it back. The deploy is the wrong place to discover that.
+if [ "${ALLOW_UNPUSHED:-0}" = "1" ]; then
+  red "ALLOW_UNPUSHED=1: deploying a commit that may not be on the remote"
+else
+  say "the commit is on the remote"
+  if ! git fetch --quiet origin main; then
+    red "cannot reach origin, so the commit cannot be verified. Nothing was deployed."
+    exit 1
+  fi
+  if ! git merge-base --is-ancestor HEAD origin/main; then
+    red "HEAD $(git rev-parse --short HEAD) is not on origin/main. Push it first; nothing was deployed."
+    exit 1
+  fi
+  green "$(git rev-parse --short HEAD) is on origin/main"
+fi
+
 # A .dev.vars in the directory would be uploaded as a public asset. Never ship it.
 if [ -f .dev.vars ]; then
   red "Refusing to deploy: .dev.vars is in this directory and Pages would publish it as a public file,"
