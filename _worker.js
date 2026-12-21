@@ -1649,7 +1649,10 @@ async function handleWithdraw(env, request, userId, lang = "ar") {
   // single wallet; with it, every account that takes money is backed by a wallet someone actually
   // holds. It costs nothing, it applies to the first payout only, and after that the person is free
   // to use another wallet of their own.
-  if ((stats.withdrawals || 0) === 0) {
+  const paidBefore = await env.DB.prepare(
+    "SELECT COUNT(*) AS c FROM withdrawals WHERE user_id=? AND status='paid'"
+  ).bind(userId).first();
+  if (((paidBefore && paidBefore.c) || 0) === 0) {
     const walletDigits = wallet.replace(/[^0-9]/g, "");
     const accountPhone = String(u.phone || "").replace(/[^0-9]/g, "");
     const matches = method === "vodafone"
@@ -2121,8 +2124,8 @@ function withdrawPage(stats, list, msg = "", ok = false, lang = "ar") {
       </select>
       <label>${L(lang, "رقم المحفظة أو عنوان إنستاباي", "Wallet number or InstaPay address")}</label>
       ${count === 0 ? `<p class="muted" style="font-size:12.5px;margin:-4px 0 8px">${L(lang,
-        `أول سحبة بتتحوّل على رقم حسابك (${u.phone}). بعد كده تقدر تستخدم محفظة تانية.`,
-        `Your first payout goes to the number on your account (${u.phone}). After that you can use another wallet.`)}</p>` : ""}
+        `أول سحبة بتتحوّل على رقم حسابك (${stats.phone}). بعد كده تقدر تستخدم محفظة تانية.`,
+        `Your first payout goes to the number on your account (${stats.phone}). After that you can use another wallet.`)}</p>` : ""}
       <input name="wallet" required dir="ltr" placeholder="01xxxxxxxxx" autocomplete="off" ${canRequest ? "" : "disabled"}>
       <label>${L(lang, "الاسم بالكامل زي ما هو على الحساب", "Full name as registered on that account")}</label>
       <input name="full_name" required placeholder="${L(lang, "الاسم الثلاثي", "Full name")}" ${canRequest ? "" : "disabled"}>

@@ -380,8 +380,10 @@ const credit = (h, userId, points) =>
     method: "POST", jar: w.jar, form: { amount: "50", method: "instapay", wallet: `${w.phone}@instapay`, full_name: "Limit Test User" },
   });
   check("the first request is accepted", first.status === 303 && /ok=1/.test(first.location || ""), `${first.status} ${first.location}`);
+  // Same wallet on purpose: this check is about the daily rule, and a different wallet would also
+  // trip the first-payout rule, so the refusal would name the wrong reason.
   const second = await h.call("/api/withdraw", {
-    method: "POST", jar: w.jar, form: { amount: "50", method: "instapay", wallet: `w-${uniq()}@instapay`, full_name: "Limit Test User" },
+    method: "POST", jar: w.jar, form: { amount: "50", method: "instapay", wallet: `${w.phone}@instapay`, full_name: "Limit Test User" },
   });
   const msg = decodeURIComponent(second.location || "");
   check("a second request the same day is refused by the daily rule",
@@ -452,6 +454,120 @@ const credit = (h, userId, points) =>
   check("health reports how many sessions the block would have caught",
     !!health.json.network && typeof health.json.network.wouldBlock === "number", JSON.stringify(health.json.network));
   on.close();
+}
+
+// ------------------------------------------------------------------ 8. outside-in
+// Written from outside the code: each check asks what the rule PROMISES, not what it implements.
+{
+  section("outside-in: the page, the record, and the second way in");
+  const h = makeEnv({ TR_MAX_POINTS: "100000", TR_DAILY_POINTS_CAP: "500000" });
+
+  // A brand-new account opening the withdraw page: the page states the rule before it can refuse.
+  const fresh = await newUser(h, "fresh");
+  const freshPage = await h.call("/withdraw", { jar: fresh.jar });
+  check("a user with no payouts can open the withdraw page", freshPage.status === 200, `status ${freshPage.status}`);
+  check("and the page names the number the first payout must go to",
+    freshPage.text.includes(fresh.phone), "account number missing from the page");
+
+  // A refused attempt leaves evidence an operator can find.
+  const a = await newUser(h, "wal2");
+  await credit(h, a.id, 25000);
+  const away = await h.call("/api/withdraw", {
+    method: "POST", jar: a.jar,
+    form: { amount: "50", method: "instapay", wallet: `x-${uniq()}@instapay`, full_name: "Outside In" },
+  });
+  const refusedEvent = h.one("SELECT meta FROM events WHERE user_id=? AND name='withdraw_refused' ORDER BY id DESC LIMIT 1", a.id);
+  check("the refused attempt is recorded", !!refusedEvent, "no event row");
+  check("with the reason and the method",
+    !!refusedEvent && /first_wallet_mismatch/.test(refusedEvent.meta || ""), refusedEvent && refusedEvent.meta);
+
+  // A refusal must not poison the session: the right wallet still works straight after.
+  const home = await h.call("/api/withdraw", {
+    method: "POST", jar: a.jar,
+    form: { amount: "50", method: "instapay", wallet: `${a.phone}@instapay`, full_name: "Outside In" },
+  });
+  check("the correct wallet still works after a refusal", home.status === 303 && /ok=1/.test(home.location || ""), `${home.status} ${home.location}`);
+
+  // An InstaPay address carrying somebody else's number is another wallet, whatever it looks like.
+  const b = await newUser(h, "wal3");
+  await credit(h, b.id, 25000);
+  const borrowed = await h.call("/api/withdraw", {
+    method: "POST", jar: b.jar,
+    form: { amount: "50", method: "instapay", wallet: `0109${rnd(7)}@instapay`, full_name: "Outside In" },
+  });
+  check("an address carrying another number is refused",
+    borrowed.status === 303 && /err=/.test(borrowed.location || ""), `${borrowed.status} ${decodeURIComponent(borrowed.location || "")}`);
+  check("and nothing was recorded for it", h.one("SELECT COUNT(*) AS c FROM withdrawals WHERE user_id=?", b.id).c === 0);
+
+  // The rule is about the first payout PAID, not the first request made. A request that only sits
+  // in review, or one that fails later, must not switch the rule off.
+  const c = await newUser(h, "wal4");
+  await credit(h, c.id, 25000);
+  const first = await h.call("/api/withdraw", {
+    method: "POST", jar: c.jar,
+    form: { amount: "50", method: "instapay", wallet: `${c.phone}@instapay`, full_name: "Outside In" },
+  });
+  check("the first request is accepted into review", first.status === 303 && /ok=1/.test(first.location || ""), `${first.status}`);
+  const cRow = h.one("SELECT * FROM withdrawals WHERE user_id=? ORDER BY id DESC LIMIT 1", c.id);
+  check("and it is not paid yet", !!cRow && cRow.status !== "paid", cRow && cRow.status);
+  // Let the once-a-day rule expire without paying anything.
+  h.db.raw.prepare("UPDATE withdrawals SET created_at=?, day=? WHERE id=?")
+    .run(new Date(Date.now() - 3 * 86400_000).toISOString(), "2026-01-05", cRow.id);
+  // 100 is the minimum once a request exists, so a refusal here can only be the wallet rule.
+  const afterUnpaid = await h.call("/api/withdraw", {
+    method: "POST", jar: c.jar,
+    form: { amount: "100", method: "instapay", wallet: `elsewhere-${uniq()}@instapay`, full_name: "Outside In" },
+  });
+  check("a different wallet is still refused while the first payout is unpaid",
+    afterUnpaid.status === 303 && /err=/.test(afterUnpaid.location || ""),
+    `${afterUnpaid.status} ${decodeURIComponent(afterUnpaid.location || "")}`);
+  check("so the account still has exactly one request", h.one("SELECT COUNT(*) AS c FROM withdrawals WHERE user_id=?", c.id).c === 1,
+    `rows ${h.one("SELECT COUNT(*) AS c FROM withdrawals WHERE user_id=?", c.id).c}`);
+
+  // A first request that fails must not open the door either.
+  const d = await newUser(h, "wal5");
+  await credit(h, d.id, 25000);
+  await h.call("/api/withdraw", {
+    method: "POST", jar: d.jar,
+    form: { amount: "50", method: "instapay", wallet: `${d.phone}@instapay`, full_name: "Outside In" },
+  });
+  const dRow = h.one("SELECT * FROM withdrawals WHERE user_id=? ORDER BY id DESC LIMIT 1", d.id);
+  await h.call("/admin", {
+    method: "POST", headers: { "x-admin-token": h.env.ADMIN_TOKEN },
+    form: { action: "fail", id: String(dRow.id), reason: "test" },
+  });
+  h.db.raw.prepare("UPDATE withdrawals SET created_at=?, day=? WHERE id=?")
+    .run(new Date(Date.now() - 3 * 86400_000).toISOString(), "2026-01-05", dRow.id);
+  const afterFail = await h.call("/api/withdraw", {
+    method: "POST", jar: d.jar,
+    form: { amount: "100", method: "instapay", wallet: `other-${uniq()}@instapay`, full_name: "Outside In" },
+  });
+  check("a first request that failed does not unlock another wallet",
+    afterFail.status === 303 && /err=/.test(afterFail.location || ""),
+    `${afterFail.status} ${decodeURIComponent(afterFail.location || "")}`);
+
+  // Over-blocking is the silent failure on the other side: different inboxes must stay different.
+  const h2 = makeEnv({ TR_MAX_POINTS: "100000", TR_DAILY_POINTS_CAP: "500000" });
+  const base = `over-${uniq()}`;
+  const mk = async (email) => {
+    const r = await h2.call("/api/signup", { method: "POST", form: { email, phone: "010" + rnd(8), "cf-turnstile-response": "" } });
+    return (r.text.match(/(?:وضع التطوير|Dev mode)[\s\S]{0,200}?(\d{6})/) || [])[1];
+  };
+  const c1 = await mk(`${base}@gmail.com`);
+  const c2 = await mk(`${base}x@gmail.com`);     // one extra character: a different inbox
+  const c3 = await mk(`a.b.${base}@yahoo.com`);  // dots outside Gmail are part of the address
+  const c4 = await mk(`ab${base}@yahoo.com`);    // and are not the same address as the dotted form
+  check("an address one character longer is a different account", !!c1 && !!c2, `dev codes ${!!c1}/${!!c2}`);
+  check("dots outside Gmail are not the same inbox", !!c3 && !!c4, `dev codes ${!!c3}/${!!c4}`);
+  check("so four distinct inboxes made four accounts",
+    h2.one("SELECT COUNT(*) AS c FROM users").c === 4, `users ${h2.one("SELECT COUNT(*) AS c FROM users").c}`);
+
+  const upper = await mk(`  ${base.toUpperCase()}@GMAIL.COM  `);
+  check("uppercase and surrounding spaces reach the same account", !upper, `dev code returned: ${!!upper}`);
+  check("and no fifth account appeared",
+    h2.one("SELECT COUNT(*) AS c FROM users").c === 4, `users ${h2.one("SELECT COUNT(*) AS c FROM users").c}`);
+  h2.close();
+  h.close();
 }
 
 console.log(`\n${checks - failures}/${checks} guard checks passed`);
