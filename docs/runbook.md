@@ -647,7 +647,31 @@ questions is not a brake.
 | Resend key | vault `Resend API key - yallarussi.com`; `RESEND_API_KEY` on the ops worker | no expiry |
 
 **The token expires 2027-03-20.** When it does, deploys stop and the watcher keeps running (it uses
-its own secrets) but you cannot deploy or read D1. Put a reminder in the calendar for 2027-03-01.
+its own secrets) but you cannot deploy or read D1.
+
+The token's permissions were extended on 2026-12-21 to **D1: Edit, Pages: Edit, Workers Scripts: Edit,
+Workers R2 Storage: Edit, Account Analytics: Read**, on the whole account. It is the account's single
+working token now: the deploy lane, the caps gate and the watcher all read it from the vault with
+`tools vault write-file`. **Do not change its permissions without saying so first** - a quiet edit here
+stops a deploy somewhere else.
+
+**Check it a month before it expires, on 2027-02-20, not on the day:**
+
+```bash
+tools vault write-file --name 'Cloudflare API token - mintkash reliability (D1+Pages+Workers)' \
+  --key password --return-channel app_chat --json
+# read the path it prints inside the command, never print the value, delete the file afterwards:
+curl -s -H "Authorization: Bearer $(cat PATH)" https://api.cloudflare.com/client/v4/user/tokens/verify \
+  | jq -c '{success, status: .result.status, expires_on: .result.expires_on}'
+```
+
+A reminder for that date belongs in the calendar of whoever owns this after the reliability task ends;
+the task agent that built this expires on 2026-12-21 and cannot carry it.
+
+**R2 is not enabled on the account.** The token carries the permission, but the service itself is off:
+`GET /accounts/:id/r2/buckets` answers "Please enable R2 through the Cloudflare Dashboard". Turning it on
+is a plan-and-billing decision for Basel, not a technical step, so nothing here does it. Until then the
+exam-paper mirror has no R2 home.
 
 ## What this cannot catch
 
