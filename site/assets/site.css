@@ -83,6 +83,46 @@ strong,b{font-weight:var(--fw-bold)}
 .head-nav .lang:hover{border-color:var(--ink-900);color:var(--ink-900)}
 @media (max-width:560px){.head-nav a:not(.lang){display:none}}
 
+/* ---- mobile menu: the header used to hide every link under 560px with no way back to them.
+   A plain checkbox + label does the work, so it opens without JavaScript and the links are
+   still real links in the markup (crawlable, and they work if the script never runs). ---- */
+.nav-t{position:absolute;inline-size:1px;block-size:1px;opacity:0;pointer-events:none}
+.nav-btn{display:none}
+@media (max-width:560px){
+  .head-in{position:relative}
+  .nav-btn{
+    position:relative;display:block;inline-size:40px;block-size:40px;
+    border:1px solid var(--line-strong);border-radius:var(--r-sm);background:var(--card);cursor:pointer;
+  }
+  .nav-btn span{
+    position:absolute;inset-inline-start:calc(50% - 8px);
+    inline-size:16px;block-size:2px;border-radius:2px;background:var(--ink-800);
+    transition:inset-block-start var(--dur-2) var(--ease),transform var(--dur-2) var(--ease),opacity var(--dur-1) var(--ease);
+  }
+  .nav-btn span:nth-child(1){inset-block-start:12px}
+  .nav-btn span:nth-child(2){inset-block-start:19px}
+  .nav-btn span:nth-child(3){inset-block-start:26px}
+  .nav-t:focus-visible~.nav-btn{box-shadow:var(--ring-focus)}
+  .nav-t:checked~.nav-btn span:nth-child(1){inset-block-start:19px;transform:rotate(45deg)}
+  .nav-t:checked~.nav-btn span:nth-child(2){opacity:0}
+  .nav-t:checked~.nav-btn span:nth-child(3){inset-block-start:19px;transform:rotate(-45deg)}
+  .head-nav{
+    position:absolute;inset-inline:0;inset-block-start:calc(100% + 1px);
+    display:none;flex-direction:column;align-items:stretch;gap:0;
+    padding:4px var(--gutter) 12px;
+    background:var(--paper);border-block-end:1px solid var(--line);
+    box-shadow:0 24px 40px -28px rgba(11,26,22,.55);
+  }
+  .nav-t:checked~.head-nav{display:flex}
+  .head-nav a:not(.lang){display:block;padding-block:13px;font-size:var(--fs-15);border-block-end:1px solid var(--line-soft)}
+  .head-nav a:not(.lang):last-of-type{border-block-end:0}
+  .head-nav .lang{align-self:flex-start;margin-block:8px 2px}
+  .site-head.on-dark .nav-btn{background:rgba(255,255,255,.08);border-color:rgba(255,255,255,.22)}
+  .site-head.on-dark .nav-btn span{background:#fff}
+  .site-head.on-dark .head-nav{background:var(--ink-900);border-block-end-color:rgba(255,255,255,.14)}
+  .site-head.on-dark .head-nav a:not(.lang){color:rgba(255,255,255,.86);border-block-end-color:rgba(255,255,255,.10)}
+}
+
 /* ---------------- eyebrow / labels ---------------- */
 .eyebrow{
   display:inline-flex;align-items:center;gap:8px;
@@ -121,8 +161,11 @@ strong,b{font-weight:var(--fw-bold)}
 .hero-in>*{min-width:0}
 @media (min-width:960px){.hero-in{grid-template-columns:1.05fr .95fr;gap:var(--sp-16);align-items:start}}
 .hero-copy>*+*{margin-block-start:var(--sp-5)}
-.hero h1{margin-block-start:var(--sp-5)}
-.hero h1 .acc{color:var(--accent-deep)}
+/* the badge, the headline and the two headline lines were sitting on top of each other at
+   phone size; Arabic needs more leading than 1.15, and the green full stop needs air after
+   the word it follows or it lands in the tail of the ي. */
+.hero h1{margin-block-start:var(--sp-6);line-height:1.22}
+.hero h1 .acc{color:var(--accent-deep);margin-inline-end:.08em}
 .hero .lede{font-size:var(--fs-18)}
 @media (min-width:720px){.hero .lede{font-size:var(--fs-20)}}
 .trust{display:flex;flex-wrap:wrap;gap:var(--sp-2) var(--sp-5);margin-block-start:var(--sp-6)}
@@ -427,7 +470,7 @@ strong,b{font-weight:var(--fw-bold)}
   .hero-copy{display:flex;flex-direction:column}
   .hero-copy>*+*{margin-block-start:var(--sp-2)}
   .hero .eyebrow{font-size:var(--fs-11)}
-  .hero h1{font-size:clamp(24px,6.9vw,31px);line-height:1.1;margin-block-start:var(--sp-1)}
+  .hero h1{font-size:clamp(24px,6.9vw,31px);line-height:1.18;margin-block-start:var(--sp-1)}
   .hero .lede{font-size:var(--fs-14);line-height:1.38}
   .join-card{order:4;padding:10px 12px;margin-block-start:var(--sp-2)}
   .join-card h2{font-size:var(--fs-20);margin-block-end:2px}

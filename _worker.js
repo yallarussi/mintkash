@@ -431,24 +431,25 @@ async function unreadCount(env, userId) {
   return r.c || 0;
 }
 
-async function notificationsPage(env, userId) {
+async function notificationsPage(env, userId, lang = "ar") {
   const rows = await env.DB.prepare("SELECT * FROM notifications WHERE user_id=? ORDER BY id DESC LIMIT 40").bind(userId).all();
   const list = rows.results || [];
-  const label = { daily: "مكافأة يومية", streak: "الستريك", withdraw: "السحب", account: "الحساب", survey: "استبيان" };
-  return shell("التنبيهات · MintKash", `
-  ${nav("")}
+  const labelAr = { daily: "مكافأة يومية", streak: "الستريك", withdraw: "السحب", account: "الحساب", survey: "استبيان" };
+  const labelEn = { daily: "Daily reward", streak: "Streak", withdraw: "Payout", account: "Account", survey: "Survey" };
+  const label = lang === "en" ? labelEn : labelAr;
+  return shell(L(lang, "التنبيهات · MintKash", "Notifications · MintKash"), `
+  ${nav("", lang)}
   <div class="card">
-    <h2 style="font-size:19px;margin-bottom:10px">التنبيهات</h2>
+    <h2 style="font-size:19px;margin-bottom:10px">${L(lang, "التنبيهات", "Notifications")}</h2>
     ${list.length ? list.map((n) => `<a class="note ${n.read_at ? "" : "unread"}" href="${n.href || "#"}">
-        <div class="note-top"><b>${n.title}</b><span class="muted" style="font-size:12px">${arDate(n.created_at)}</span></div>
-        ${n.body ? `<div class="muted" style="font-size:13px;margin-top:2px">${n.body}</div>` : ""}
+        <div class="note-top"><b dir="auto">${n.title}</b><span class="muted" style="font-size:12px">${arDate(n.created_at, lang)}</span></div>
+        ${n.body ? `<div class="muted" dir="auto" style="font-size:13px;margin-top:2px">${n.body}</div>` : ""}
         <span class="pill" style="margin-top:6px">${label[n.kind] || n.kind}</span>
       </a>`).join("")
-      : `<p class="muted">مفيش تنبيهات لسه. أول ما تستلم مكافأة يومية أو تطلب سحب، هتلاقي التنبيه هنا.</p>`}
+      : `<p class="muted">${L(lang, "مفيش تنبيهات لسه. أول ما تستلم مكافأة يومية أو تطلب سحب، هتلاقي التنبيه هنا.", "Nothing here yet. The first time you collect a daily reward or request a payout, the notice lands here.")}</p>`}
   </div>
-  <p class="muted" style="margin-top:14px;font-size:13px">التنبيهات بتتعلّم كمقروءة أول ما تفتح الصفحة.</p>`);
+  <p class="muted" style="margin-top:14px;font-size:13px">${L(lang, "التنبيهات بتتعلّم كمقروءة أول ما تفتح الصفحة.", "Notifications are marked read as soon as you open this page.")}</p>`, "", lang);
 }
-
 
 // ---------------------------------------------------------------- web push sender
 function cairoDay(offsetDays = 0) {
@@ -649,11 +650,22 @@ const shell = (title, body, extraHead = "", lang = "ar") => `<!DOCTYPE html>
 <link rel="manifest" href="/manifest.webmanifest">
 <meta name="theme-color" content="#0A8A5F">
 <link rel="apple-touch-icon" href="/icons/icon-192.png">
+<link rel="preconnect" href="https://mintkash.com" crossorigin>
+<link rel="preload" href="https://mintkash.com/assets/fonts/plex-arabic-700.woff2" as="font" type="font/woff2" crossorigin>
 <script>if('serviceWorker' in navigator){addEventListener('load',()=>navigator.serviceWorker.register('/sw.js'))}</script>${extraHead}
 <style>
+  /* Same typeface as the marketing site: IBM Plex Sans Arabic, self-hosted, subset per script.
+     The app used to ask for 'Cairo' and never load it, so every device silently picked its own
+     system Arabic font and the app and the site never looked like one product. */
+  @font-face{font-family:'MK Plex';src:url("https://mintkash.com/assets/fonts/plex-arabic-400.woff2") format("woff2");font-weight:400 500;font-style:normal;font-display:swap;unicode-range:U+0600-06FF,U+0750-077F,U+FB50-FDFF,U+FE70-FEFC,U+200C-200F,U+2010-2011,U+204F,U+2E41}
+  @font-face{font-family:'MK Plex';src:url("https://mintkash.com/assets/fonts/plex-arabic-600.woff2") format("woff2");font-weight:600;font-style:normal;font-display:swap;unicode-range:U+0600-06FF,U+0750-077F,U+FB50-FDFF,U+FE70-FEFC,U+200C-200F,U+2010-2011,U+204F,U+2E41}
+  @font-face{font-family:'MK Plex';src:url("https://mintkash.com/assets/fonts/plex-arabic-700.woff2") format("woff2");font-weight:700 900;font-style:normal;font-display:swap;unicode-range:U+0600-06FF,U+0750-077F,U+FB50-FDFF,U+FE70-FEFC,U+200C-200F,U+2010-2011,U+204F,U+2E41}
+  @font-face{font-family:'MK Plex';src:url("https://mintkash.com/assets/fonts/plex-latin-400.woff2") format("woff2");font-weight:400 500;font-style:normal;font-display:swap;unicode-range:U+0000-00FF,U+2000-206F,U+20AC,U+2122,U+2191,U+2212}
+  @font-face{font-family:'MK Plex';src:url("https://mintkash.com/assets/fonts/plex-latin-600.woff2") format("woff2");font-weight:600;font-style:normal;font-display:swap;unicode-range:U+0000-00FF,U+2000-206F,U+20AC,U+2122,U+2191,U+2212}
+  @font-face{font-family:'MK Plex';src:url("https://mintkash.com/assets/fonts/plex-latin-700.woff2") format("woff2");font-weight:700 900;font-style:normal;font-display:swap;unicode-range:U+0000-00FF,U+2000-206F,U+20AC,U+2122,U+2191,U+2212}
   :root{--ink:#0B1F1A;--muted:#61756F;--mint:#12B981;--mint-deep:#0A8A5F;--wash:#E9F8F1;--line:#E3E8E4;--cream:#FBF8F1}
   *{box-sizing:border-box;margin:0;padding:0}
-  body{font-family:'Cairo','Noto Sans Arabic','Noto Sans Arabic UI',system-ui,-apple-system,'Segoe UI',sans-serif;background:var(--cream);color:var(--ink);line-height:1.8}
+  body{font-family:'MK Plex','Cairo','Noto Sans Arabic','Noto Sans Arabic UI',system-ui,-apple-system,'Segoe UI',sans-serif;background:var(--cream);color:var(--ink);line-height:1.8}
   .wrap{max-width:520px;margin:0 auto;padding:28px 20px 60px}
   /* على الشاشات الكبيرة: عمود بعرض محدد على سطح أبيض، مش صفحة فاضية على الجنبين */
   @media (min-width:620px){
@@ -671,7 +683,11 @@ const shell = (title, body, extraHead = "", lang = "ar") => `<!DOCTYPE html>
   .muted{color:var(--muted);font-size:13.5px}
   .hint{background:#FFFDF6;border:1px solid #F0E3BE;border-radius:14px;padding:14px 16px;font-size:13.5px;color:#5A4A1F;margin-bottom:18px}
   .balance{font-size:40px;font-weight:800;letter-spacing:-1px}
-  .row{display:flex;justify-content:space-between;padding:9px 0;border-bottom:1px dashed var(--line);font-size:14px}
+  /* a money row has to stay readable at 320px: the value is the fact and never breaks across
+     lines, the label is the one that wraps if anything has to */
+  .row{display:flex;justify-content:space-between;gap:10px;padding:9px 0;border-bottom:1px dashed var(--line);font-size:14px}
+  .row>span:first-child{min-width:0}
+  .row b{white-space:nowrap}
   .row:last-child{border:0}
   .pill{display:inline-block;font-size:12.5px;font-weight:800;padding:4px 10px;border-radius:999px;background:var(--wash);color:var(--mint-deep)}
   .err{background:#FDECEC;border:1px solid #F5C6C6;color:#8A2020;border-radius:12px;padding:10px 14px;font-size:14px;margin-top:14px}
@@ -682,6 +698,13 @@ const shell = (title, body, extraHead = "", lang = "ar") => `<!DOCTYPE html>
   .nav a{text-align:center;padding:9px 6px;border-radius:12px;background:#fff;border:1px solid var(--line);font-weight:800;font-size:12.5px;color:var(--muted);text-decoration:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .nav a.on{background:var(--wash);color:var(--mint-deep);border-color:#CFEEDF}
   .chips{display:flex;gap:8px;margin-bottom:14px}
+  /* an empty wall is a state, not a dead end: an icon, one sentence of truth, and two things that
+     actually work today */
+  .empty-state{text-align:center;padding:26px 18px}
+  .empty-ico{width:54px;height:54px;border-radius:18px;background:var(--wash);color:var(--mint-deep);display:grid;place-items:center;margin:0 auto 12px}
+  .empty-title{font-weight:800;font-size:16.5px;margin-bottom:4px}
+  .empty-actions{display:grid;gap:8px;margin-top:16px}
+  .empty-actions .chip{display:block;text-align:center;padding:12px 14px}
   .chip{padding:8px 14px;border-radius:999px;background:#fff;border:1px solid var(--line);font-size:13.5px;font-weight:700;color:var(--muted);text-decoration:none}
   .chip.on{background:var(--ink);color:#fff;border-color:var(--ink)}
   .list{display:grid;gap:10px}
@@ -693,8 +716,9 @@ const shell = (title, body, extraHead = "", lang = "ar") => `<!DOCTYPE html>
   .demo{font-size:12px;font-weight:800;background:#FFE1A8;color:#6B4E00;padding:2px 8px;border-radius:999px;vertical-align:middle;white-space:nowrap}
   .req{padding-inline-start:20px;font-size:14px;color:#22352F}
   .req li{margin-bottom:6px}
-  .brand .langsw{margin-inline-start:auto;font-size:12.5px;font-weight:800;color:var(--muted);text-decoration:none;border:1px solid var(--line);border-radius:999px;padding:4px 12px;background:#fff}
+  .brand .langsw{margin-inline-start:auto;font-size:12.5px;font-weight:800;color:var(--muted);text-decoration:none;border:1px solid var(--line);border-radius:999px;padding:10px 14px;background:#fff;line-height:1.2}
   .rate{display:flex;align-items:center;gap:8px;flex-wrap:wrap;background:var(--ink);color:#fff;border-radius:14px;padding:10px 14px;font-size:13px;font-weight:700;margin-bottom:14px}
+  @media (max-width:380px){.rate{font-size:11.5px;gap:6px;padding:9px 12px}.rate a{font-size:11px}.row{font-size:13px;gap:8px}}
   .rate a{color:#7FE7C0;text-decoration:none;margin-inline-start:auto;font-size:12.5px}
   .streakbox{display:flex;align-items:center;gap:10px;background:var(--wash);border:1px solid #CFEEDF;border-radius:16px;padding:12px 16px;margin-bottom:14px}
   .streakbox b{font-size:22px;color:var(--mint-deep)}
@@ -732,7 +756,7 @@ const shell = (title, body, extraHead = "", lang = "ar") => `<!DOCTYPE html>
 </div>
 ${body}
 <p class="muted" style="text-align:center;margin-top:22px;font-size:12.5px;line-height:2">
-  <a href="https://mintkash.com/guides/">الأرقام والشروط كاملة</a> · <a href="https://mintkash.com/faq/">أسئلة شائعة</a>
+  <a style="display:inline-block;padding-block:6px" href="https://mintkash.com/guides/">${L(lang, "الأرقام والشروط كاملة", "All the numbers and terms (AR)")}</a> · <a style="display:inline-block;padding-block:6px" href="https://mintkash.com/faq/">${L(lang, "أسئلة شائعة", "FAQ (AR)")}</a>
 </p>
 </div>
 <script>(function(){var a=document.getElementById('mk-lang');if(!a)return;
@@ -1069,14 +1093,14 @@ const GAME_BOOT_JS = `
 // GAME_ROUNDS_PER_DAY جولة في اليوم. مفيش عشوائية ومفيش «العب واكسب» — العداد هو الحماية،
 // مش دقة قراءة النتيجة، عشان الجولة الواحدة ما تساويش أكتر من 5 نقاط مهما حصل.
 const GAMES = {
-  motaharrak:   { title: "متحركش", desc: "حط صباعك على الشاشة وثبّت. أي حركة تخسرك الجولة.", max: 300000, minScore: 10000, minElapsed: 0, unit: "ثانية", scale: 1000, ready: true },
-  reaction:     { title: "رد فعل", desc: "دوس على الهدف بأسرع ما تقدر قبل ما يختفي. 30 ثانية.", max: 250, minScore: 8, minElapsed: 24000, unit: "هدف", scale: 1, ready: true },
-  "shift-change": { title: "تغيير الوردية", titleEn: "Shift Change", desc: "قدّم الطلبات للزبائن صح قبل ما الوقت يخلص.", max: 500, minScore: 0, minElapsed: 45000, claimAfter: 45, unit: "طلب", scale: 1, ready: true },
-  snareway:     { title: "سنيرواي", titleEn: "Snareway", desc: "اجري واتفادى الفخاخ، وكمّل أطول مسافة.", max: 100000, minScore: 0, minElapsed: 45000, claimAfter: 45, unit: "متر", scale: 1, ready: true },
-  "full-tray":  { title: "الصينية", titleEn: "Full Tray", desc: "شيل الصينية ووصّل الأوردرات من غير ما تقع.", max: 500, minScore: 0, minElapsed: 45000, claimAfter: 45, unit: "طلب", scale: 1, ready: true },
-  memory:       { title: "ذاكرة", desc: "اقلِب الكروت وافتكر مكان الأزواج.", max: 40, minScore: 3, minElapsed: 24000, unit: "زوج", scale: 1, ready: false },
-  math:         { title: "حساب سريع", desc: "جاوب على أكبر عدد من العمليات في 30 ثانية.", max: 60, minScore: 5, minElapsed: 24000, unit: "إجابة", scale: 1, ready: false },
-  precision:    { title: "دقة", desc: "وقّف المؤشر جوه المنطقة الصح.", max: 60, minScore: 5, minElapsed: 24000, unit: "ضربة", scale: 1, ready: false },
+  motaharrak:   { title: "متحركش", titleEn: "Don't Move", desc: "حط صباعك على الشاشة وثبّت. أي حركة تخسرك الجولة.", descEn: "Hold your finger still on the screen. Any movement loses the round.", max: 300000, minScore: 10000, minElapsed: 0, unit: "ثانية", unitEn: "sec", scale: 1000, ready: true },
+  reaction:     { title: "رد فعل", titleEn: "Reaction", desc: "دوس على الهدف بأسرع ما تقدر قبل ما يختفي. 30 ثانية.", descEn: "Hit the target as fast as you can before it disappears. 30 seconds.", max: 250, minScore: 8, minElapsed: 24000, unit: "هدف", unitEn: "hits", scale: 1, ready: true },
+  "shift-change": { title: "تغيير الوردية", titleEn: "Shift Change", desc: "قدّم الطلبات للزبائن صح قبل ما الوقت يخلص.", descEn: "Serve the orders correctly before the time runs out.", max: 500, minScore: 0, minElapsed: 45000, claimAfter: 45, unit: "طلب", unitEn: "orders", scale: 1, ready: true },
+  snareway:     { title: "سنيرواي", titleEn: "Snareway", desc: "اجري واتفادى الفخاخ، وكمّل أطول مسافة.", descEn: "Run and dodge the traps, and cover the longest distance.", max: 100000, minScore: 0, minElapsed: 45000, claimAfter: 45, unit: "متر", unitEn: "m", scale: 1, ready: true },
+  "full-tray":  { title: "الصينية", titleEn: "Full Tray", desc: "شيل الصينية ووصّل الأوردرات من غير ما تقع.", descEn: "Carry the tray and deliver the orders without dropping it.", max: 500, minScore: 0, minElapsed: 45000, claimAfter: 45, unit: "طلب", unitEn: "orders", scale: 1, ready: true },
+  memory:       { title: "ذاكرة", titleEn: "Memory", desc: "اقلِب الكروت وافتكر مكان الأزواج.", descEn: "Flip the cards and remember where the pairs are.", max: 40, minScore: 3, minElapsed: 24000, unit: "زوج", unitEn: "pairs", scale: 1, ready: false },
+  math:         { title: "حساب سريع", titleEn: "Quick Maths", desc: "جاوب على أكبر عدد من العمليات في 30 ثانية.", descEn: "Answer as many sums as you can in 30 seconds.", max: 60, minScore: 5, minElapsed: 24000, unit: "إجابة", unitEn: "answers", scale: 1, ready: false },
+  precision:    { title: "دقة", titleEn: "Precision", desc: "وقّف المؤشر جوه المنطقة الصح.", descEn: "Stop the marker inside the right zone.", max: 60, minScore: 5, minElapsed: 24000, unit: "ضربة", unitEn: "hits", scale: 1, ready: false },
 };
 // اللعب بيدّي نقاط، مش فلوس. التحويل من نقطة لقرش موجود تحت وبيتفعّل لما يبقى فيه إيراد إعلاني حقيقي.
 const GAME_POINTS_PER_ROUND = 5;         // نقاط الجولة الواحدة — ثابتة ومعلنة
@@ -1235,7 +1259,7 @@ function gameBoot(env, token, slug, lang) {
   return "<script>window.MK_GAME=" + JSON.stringify(payload) + ";</script>\n" + GAME_BOOT_JS + "\n";
 }
 
-function playPage(env, g) {
+function playPage(env, g, lang = "ar") {
   const per = GAME_POINTS_PER_ROUND;
   const maxPts = per * GAME_ROUNDS_PER_DAY;
   const left = Math.max(0, GAME_ROUNDS_PER_DAY - g.paidToday);
@@ -1244,41 +1268,44 @@ function playPage(env, g) {
     // an English-only game is not shown in an Arabic app: it undercuts the whole positioning
     if (cfg.enOnly) return "";
     const best = g.best[slug];
-    const bestTxt = best ? (best / cfg.scale).toFixed(cfg.scale === 1 ? 0 : 1) + " " + cfg.unit : "لسه مفيش";
+    const unit = lang === "en" ? (cfg.unitEn || cfg.unit) : cfg.unit;
+    const bestTxt = best ? (best / cfg.scale).toFixed(cfg.scale === 1 ? 0 : 1) + " " + unit : L(lang, "لسه مفيش", "none yet");
+    const title = lang === "en" ? (cfg.titleEn || cfg.title) : cfg.title;
+    const titleSub = lang === "en" ? "" : (cfg.titleEn ? `<span class="muted" style="font-size:11.5px;font-weight:700;display:block" dir="ltr">${cfg.titleEn}</span>` : "");
+    const desc = lang === "en" ? (cfg.descEn || cfg.desc) : cfg.desc;
     if (!cfg.ready) {
       return `<div class="card" style="margin-top:12px;opacity:.72">
-      <div class="row" style="border:0;padding-top:0"><h2 style="font-size:18px;margin:0">${cfg.title}${cfg.titleEn ? `<span class="muted" style="font-size:11.5px;font-weight:700;display:block">${cfg.titleEn}</span>` : ""}</h2><span class="pill">قريبًا</span></div>
-      <p class="muted" style="font-size:13px;margin-top:6px">${cfg.desc}</p></div>`;
+      <div class="row" style="border:0;padding-top:0"><h2 style="font-size:18px;margin:0">${title}${titleSub}</h2><span class="pill">${L(lang, "قريبًا", "Soon")}</span></div>
+      <p class="muted" style="font-size:13px;margin-top:6px">${desc}</p></div>`;
     }
     return `<div class="card" style="margin-top:12px">
-    <div class="row" style="border:0;padding-top:0"><h2 style="font-size:18px;margin:0">${cfg.title}${cfg.titleEn ? `<span class="muted" style="font-size:11.5px;font-weight:700;display:block">${cfg.titleEn}</span>` : ""}</h2><span class="pill">أفضل نتيجة: ${bestTxt}</span></div>
-    <p class="muted" style="font-size:13px;margin-top:6px">${cfg.desc}</p>
-    <a class="chip on" href="/game/${slug}" style="display:block;text-align:center;margin-top:12px">العب · ${per} نقاط للجولة</a></div>`;
+    <div class="row" style="border:0;padding-top:0"><h2 style="font-size:18px;margin:0">${title}${titleSub}</h2><span class="pill">${L(lang, "أفضل نتيجة", "Best score")}: ${bestTxt}</span></div>
+    <p class="muted" style="font-size:13px;margin-top:6px">${desc}</p>
+    <a class="chip on" href="/game/${slug}" style="display:block;text-align:center;margin-top:12px">${L(lang, `العب · ${per} نقاط للجولة`, `Play · ${per} points a round`)}</a></div>`;
   }).join("");
-  return shell("العب · MintKash", `
-  ${nav("play")}  <div class="card">
-    <div class="muted">بدل الألعاب النهاردة</div>
-    <div class="balance">${left} <span style="font-size:16px;color:var(--muted)">من ${GAME_ROUNDS_PER_DAY} جولات باقية</span></div>
-    <div class="muted" style="font-size:15px">${per} نقاط للجولة · أقصى ${maxPts} نقطة في اليوم (${egp(ptsToPiasters(maxPts))} جنيه)</div>
-    <div class="row" style="margin-top:12px"><span>خدت النهاردة من الألعاب</span><b>${both(ptsToPiasters(g.pointsToday), "ar")}</b></div>
-    <div class="row"><span>نقاطك كلها</span><b>${g.points}</b></div>
+  return shell(L(lang, "العب · MintKash", "Play · MintKash"), `
+  ${nav("play", lang)}  <div class="card">
+    <div class="muted">${L(lang, "بدل الألعاب النهاردة", "Today's game allowance")}</div>
+    <div class="balance">${left} <span style="font-size:16px;color:var(--muted)">${L(lang, `من ${GAME_ROUNDS_PER_DAY} جولات باقية`, `of ${GAME_ROUNDS_PER_DAY} rounds left`)}</span></div>
+    <div class="muted" style="font-size:15px">${L(lang, `${per} نقاط للجولة · أقصى ${maxPts} نقطة في اليوم (${egp(ptsToPiasters(maxPts))} جنيه)`, `${per} points a round · up to ${maxPts} points a day (${egp(ptsToPiasters(maxPts))} EGP)`)}</div>
+    <div class="row" style="margin-top:12px"><span>${L(lang, "خدت النهاردة من الألعاب", "Earned from games today")}</span><b>${both(ptsToPiasters(g.pointsToday), lang)}</b></div>
+    <div class="row"><span>${L(lang, "نقاطك كلها", "Your game points, all time")}</span><b>${g.points}</b></div>
   </div>
 
   <div class="card">
-    <h3 style="font-size:15px;margin-bottom:8px">الألعاب للعادة، والاستبيانات هي الدخل</h3>
-    <div class="row"><span>أقصى ما تجيبه الألعاب في اليوم</span><b>${maxPts} نقطة (${egp(ptsToPiasters(maxPts))} جنيه)</b></div>
-    <div class="row"><span>الاستبيان الواحد بيوصل</span><b>6,000 نقطة (180.00 جنيه)</b></div>
-    <p class="muted" style="font-size:12.5px;margin-top:8px">الألعاب بتدفع مكافأة ثابتة ومعلنة، مفيش عشوائية ومفيش «العب واكبر». عشان تكسب بجد، الاستبيانات هي الطريق.</p>
+    <h3 style="font-size:15px;margin-bottom:8px">${L(lang, "الألعاب للتسلية، والاستبيانات هي الدخل", "Games are for fun. Surveys are the income.")}</h3>
+    <div class="row"><span>${L(lang, "أقصى ما تجيبه الألعاب في اليوم", "Most the games can pay in a day")}</span><b>${maxPts} ${L(lang, "نقطة", "points")} (${egp(ptsToPiasters(maxPts))} ${L(lang, "جنيه", "EGP")})</b></div>
+    <div class="row"><span>${L(lang, "الاستبيان الواحد بيوصل", "A single survey can reach")}</span><b>6,000 ${L(lang, "نقطة", "points")} (180.00 ${L(lang, "جنيه", "EGP")})</b></div>
+    <p class="muted" style="font-size:12.5px;margin-top:8px">${L(lang, "الألعاب بتدفع مكافأة ثابتة ومعلنة، مفيش عشوائية ومفيش «العب واكبر». عشان تكسب بجد، الاستبيانات هي الطريق.", "Games pay a fixed, published reward: no randomness, no \"play and get rich\". To actually earn, the surveys are the way.")}</p>
   </div>
 
   <div class="hint">
-    لو جولة ما خدتش نقاط، التطبيق هيقولك السبب على طول: الجولة لسه ما خلصتش، أو وصلت لحد جولات النهاردة.
-    مفيش نقاط بتضيع في السكوت.
+    ${L(lang, "لو جولة ما خدتش نقاط، التطبيق هيقولك السبب على طول: الجولة لسه ما خلصتش، أو وصلت لحد جولات النهاردة. مفيش نقاط بتضيع في السكوت.", "If a round pays nothing, the app tells you why straight away: the round was not finished, or you hit today's round limit. Nothing is lost in silence.")}
   </div>
 
   ${cards}
 
-  <p class="muted" style="margin-top:14px;font-size:12.5px">السحب على إنستاباي أو فودافون كاش: أول سحب من 50 جنيه، وبعد كده من 100 جنيه، سحبة واحدة كل 24 ساعة.</p>`);
+  <p class="muted" style="margin-top:14px;font-size:12.5px">${L(lang, "السحب على إنستاباي أو فودافون كاش: أول سحب من 50 جنيه، وبعد كده من 100 جنيه، سحبة واحدة كل 24 ساعة.", "Payouts go to InstaPay or Vodafone Cash: 50 EGP on the first, 100 EGP after that, one payout every 24 hours.")}</p>`, "", lang);
 }
 
 function adInterstitialPage(env, to) {
@@ -2058,51 +2085,76 @@ async function loadOffers(env, filter) {
 }
 
 const KIND_LABEL = { survey: "استبيان", offer: "عرض", game: "لعبة" };
+const KIND_LABEL_EN = { survey: "Survey", offer: "Offer", game: "Game" };
 const PROVIDER_LABEL = { cpx: "CPX", offerwall: "شبكة عروض", demo: "تجريبي" };
+const PROVIDER_LABEL_EN = { cpx: "CPX", offerwall: "Offer network", demo: "Demo" };
+const MINUTES_FORM = { ar: { zero: "دقيقة", one: "دقيقة واحدة", two: "دقيقتين", few: "دقايق", many: "دقيقة" }, en: { one: "minute", many: "minutes" } };
 
-function offerCard(o) {
+function offerCard(o, lang = "ar") {
+  const kind = (lang === "en" ? KIND_LABEL_EN : KIND_LABEL)[o.kind] || o.kind;
+  const provider = (lang === "en" ? PROVIDER_LABEL_EN : PROVIDER_LABEL)[o.provider] || o.provider;
+  const demo = o.demo ? ` <span class="demo">${L(lang, "تجريبي — مفيش فلوس", "Demo — no money")}</span>` : "";
   return `<a class="offer" href="/offer/${o.id}">
     <div class="offer-main">
-      <div class="offer-title">${o.title}${o.demo ? ' <span class="demo">تجريبي — مفيش فلوس</span>' : ""}</div>
-      <div class="offer-meta">${KIND_LABEL[o.kind] || o.kind} · ${o.minutes} دقايق · ${PROVIDER_LABEL[o.provider] || o.provider}</div>
+      <div class="offer-title">${o.title}${demo}</div>
+      <div class="offer-meta">${kind} · ${cnt(o.minutes, lang, MINUTES_FORM.ar, MINUTES_FORM.en)} · ${provider}</div>
     </div>
-    <div class="offer-reward">${o.reward}<span>نقطة</span></div>
+    <div class="offer-reward">${num(o.reward)}<span>${L(lang, "نقطة", "pts")}</span></div>
   </a>`;
 }
 
-function discoverPage(filter, offers) {
+function discoverPage(filter, offers, lang = "ar") {
+  const has = (offers || []).length > 0;
   const chip = (key, label) => `<a class="chip ${filter === key ? "on" : ""}" href="/discover?f=${key}">${label}</a>`;
-  return shell("اكتشف · MintKash", `
-  ${nav("discover")}
-  <div class="chips">${chip("all", "الكل")}${chip("quick", "سريع")}${chip("top", "أعلى دفع")}</div>
-  ${offers.length ? `<div class="list">${offers.map(offerCard).join("")}</div>`
-    : `<div class="card" style="text-align:center"><p style="font-weight:800;margin-bottom:6px">مفيش عروض متاحة دلوقتي</p>
-       <p class="muted">بنضيف عروض جديدة كل يوم. ارجع بكرة أو ابدأ من صفحة الحساب.</p></div>`}
-  <p class="muted" style="margin-top:18px;font-size:14px;line-height:1.9">المكافأة بتتضاف لرصيدك لما العرض يكون حقيقي ومتأكد من الشبكة. العروض اللي عليها علامة «تجريبي» أمثلة، مش بتضيف رصيد.</p>`);
+  // An empty wall is the true state, not a fault: the panel is still being reviewed on its side.
+  // So the filters go away (a filter that filters nothing reads as broken), and the page offers the
+  // two things a person can actually do today instead of ending in white space.
+  const empty = `<div class="card empty-state">
+    <div class="empty-ico" aria-hidden="true"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5.5A1.5 1.5 0 0 1 5.5 4H16l4 4v10.5A1.5 1.5 0 0 1 18.5 20h-13A1.5 1.5 0 0 1 4 18.5z"/><path d="M8 10h6M8 13.5h8M8 17h4"/></svg></div>
+    <p class="empty-title">${L(lang, "الاستبيانات بتفتح قريب", "The surveys open soon")}</p>
+    <p class="muted">${L(lang,
+      "شبكة الاستبيانات لسه في مرحلة المراجعة عندها، فمفيش استبيان حقيقي أعرّفه لك النهاردة. ومش هنحط عروض وهمية تملّي الفراغ. أول ما يفتح، الاستبيانات هتظهر هنا.",
+      "The survey panel is still in its own review, so there is no real survey to offer you today, and this page will not be padded with fake ones. The moment it opens, surveys appear here.")}</p>
+    <div class="empty-actions">
+      <a class="chip on" href="/daily">${L(lang, "استلم مكافأة النهاردة", "Collect today's reward")}</a>
+      <a class="chip" href="/invite">${L(lang, "ادعو صديق وخد نقاط", "Invite a friend, earn points")}</a>
+    </div>
+  </div>`;
+  return shell(L(lang, "اكتشف · MintKash", "Surveys · MintKash"), `
+  ${nav("discover", lang)}
+  ${has
+    ? `<div class="chips">${chip("all", L(lang, "الكل", "All"))}${chip("quick", L(lang, "سريع", "Quick"))}${chip("top", L(lang, "أعلى دفع", "Top paying"))}</div>
+       <div class="list">${offers.map((o) => offerCard(o, lang)).join("")}</div>
+       <p class="muted" style="margin-top:18px;font-size:14px;line-height:1.9">${L(lang,
+         "المكافأة بتتضاف لرصيدك لما الشبكة تأكد إن العرض اكتمل. مفيش عرض بيضيف نقاط قبل التأكيد.",
+         "A reward lands in your balance once the network confirms the offer was completed. Nothing pays before that confirmation.")}</p>`
+    : empty}`, "", lang);
 }
 
-function offerPage(o) {
-  if (!o) return shell("العرض · MintKash", `<div class="card">العرض مش موجود.</div>`);
-  return shell("العرض · MintKash", `
-  ${nav("discover")}
+function offerPage(o, lang = "ar") {
+  if (!o) return shell(L(lang, "العرض · MintKash", "Offer · MintKash"), `<div class="card">${L(lang, "العرض مش موجود.", "That offer is not here.")}</div>`, "", lang);
+  const kind = (lang === "en" ? KIND_LABEL_EN : KIND_LABEL)[o.kind] || o.kind;
+  const provider = (lang === "en" ? PROVIDER_LABEL_EN : PROVIDER_LABEL)[o.provider] || o.provider;
+  return shell(L(lang, "العرض · MintKash", "Offer · MintKash"), `
+  ${nav("discover", lang)}
   <div class="card">
-    <div class="offer-title" style="font-size:19px">${o.title}${o.demo ? ' <span class="demo">تجريبي — مفيش فلوس</span>' : ""}</div>
-    <div class="offer-meta" style="margin-top:6px">${KIND_LABEL[o.kind] || o.kind} · ${o.minutes} دقايق · ${PROVIDER_LABEL[o.provider] || o.provider}</div>
-    <div class="balance" style="margin-top:14px">${o.reward}</div>
-    <div class="muted" style="font-size:15px;margin-top:2px">نقطة</div>
-    <h3 style="font-size:15px;margin:18px 0 6px">إيه المطلوب منك</h3>
+    <div class="offer-title" style="font-size:19px">${o.title}${o.demo ? ` <span class="demo">${L(lang, "تجريبي — مفيش فلوس", "Demo — no money")}</span>` : ""}</div>
+    <div class="offer-meta" style="margin-top:6px">${kind} · ${cnt(o.minutes, lang, MINUTES_FORM.ar, MINUTES_FORM.en)} · ${provider}</div>
+    <div class="balance" style="margin-top:14px">${num(o.reward)}</div>
+    <div class="muted" style="font-size:15px;margin-top:2px">${L(lang, "نقطة", "points")}</div>
+    <h3 style="font-size:15px;margin:18px 0 6px">${L(lang, "إيه المطلوب منك", "What it asks of you")}</h3>
     <ul class="req">
-      <li>تكمّل لحد آخر سؤال من غير ما تسرع، الإجابات المتضاربة بترفض.</li>
-      <li>تستخدم بياناتك الحقيقية، مفيش حسابات مكررة.</li>
-      <li>تخلّي الصفحة مفتوحة لحد ما تشوف رسالة الإكمال.</li>
+      <li>${L(lang, "تكمّل لحد آخر سؤال من غير ما تسرع، الإجابات المتضاربة بترفض.", "Finish to the last question without rushing. Contradictory answers are rejected.")}</li>
+      <li>${L(lang, "تستخدم بياناتك الحقيقية، مفيش حسابات مكررة.", "Use your real details. No duplicate accounts.")}</li>
+      <li>${L(lang, "تخلّي الصفحة مفتوحة لحد ما تشوف رسالة الإكمال.", "Keep the page open until you see the completion message.")}</li>
     </ul>
-    <div class="hint" style="margin-top:16px">${o.demo ? "ده عرض تجريبي لعرض الشكل. مش هيتضاف لرصيدك ومش هيطلب منك أي بيانات." : "المكافأة بتتحسب لما الشبكة تأكد الإكمال، وده بياخد من دقيقة لعشر دقايق عادةً."}</div>
-    <button disabled style="margin-top:16px">العروض بتفتح قريب</button>
-    <p class="muted" style="margin-top:8px;font-size:12.5px">حائط الاستبيانات لسه مش متوصل. أول ما يتفتح، الزرار ده هيشتغل.</p>
-  </div>`);
+    <div class="hint" style="margin-top:16px">${o.demo
+      ? L(lang, "ده عرض تجريبي لعرض الشكل. مش هيتضاف لرصيدك ومش هيطلب منك أي بيانات.", "This is a demo of the layout. It adds nothing to your balance and asks for no details.")
+      : L(lang, "المكافأة بتتحسب لما الشبكة تأكد الإكمال، وده بياخد من دقيقة لعشر دقايق عادةً.", "The reward is credited when the network confirms the completion, usually within a minute to ten.")}</div>
+    <button disabled style="margin-top:16px">${L(lang, "العروض بتفتح قريب", "Offers open soon")}</button>
+    <p class="muted" style="margin-top:8px;font-size:12.5px">${L(lang, "حائط الاستبيانات لسه مش متوصل. أول ما يتفتح، الزرار ده هيشتغل.", "The survey wall is not connected yet. This button starts working the day it opens.")}</p>
+  </div>`, "", lang);
 }
-
-
 
 // ---------------------------------------------------------------- withdraw
 const METHOD_LABEL = { vodafone: "فودافون كاش", instapay: "إنستاباي", fawry: "كاش من فوري" };
@@ -2123,7 +2175,7 @@ function withdrawPage(stats, list, msg = "", ok = false, lang = "ar") {
       : "";
     return `<div class="row">
       <span>${egp(w.amount)} ${L(lang, "جنيه", "EGP")} · ${methodLabel(w.method, lang)}
-        <br><span class="muted" style="font-size:12px">${arDate(w.created_at, lang)}${ref ? ` · ${L(lang, "المرجع", "Ref")}: <span dir="ltr">${ref}</span>` : ""}${w.paid_ref ? ` · ${L(lang, "رقم العملية", "Ref")}: <span dir="ltr">${w.paid_ref}</span>` : ""}${w.status === "failed" && w.fail_reason ? ` · ${w.fail_reason}` : ""}${why ? `<br>${L(lang, "بنراجع:", "Reviewing:")} ${why}` : ""}</span></span>
+        <br><span class="muted" style="font-size:12px">${arDate(w.created_at, lang)}${ref ? ` · ${L(lang, "المرجع", "Ref")}: <span dir="ltr" style="white-space:nowrap">${ref}</span>` : ""}${w.paid_ref ? ` · ${L(lang, "رقم العملية", "Ref")}: <span dir="ltr" style="white-space:nowrap">${w.paid_ref}</span>` : ""}${w.status === "failed" && w.fail_reason ? ` · ${w.fail_reason}` : ""}${why ? `<br>${L(lang, "بنراجع:", "Reviewing:")} ${why}` : ""}</span></span>
       <span>${statusPill(w.status, lang)}</span></div>`;
   }).join("");
   return shell(L(lang, "السحب · MintKash", "Withdraw · MintKash"), `
@@ -2164,7 +2216,7 @@ function withdrawPage(stats, list, msg = "", ok = false, lang = "ar") {
       <label>${L(lang, "الاسم بالكامل زي ما هو على الحساب", "Full name as registered on that account")}</label>
       <input name="full_name" required placeholder="${L(lang, "الاسم الثلاثي", "Full name")}" ${canRequest ? "" : "disabled"}>
       <label style="display:flex;gap:9px;align-items:flex-start;font-weight:600;margin-top:16px">
-        <input type="checkbox" name="show_proof" value="1" style="width:auto;margin-top:5px">
+        <input type="checkbox" name="show_proof" value="1" style="width:20px;height:20px;flex:none;margin-top:2px;accent-color:var(--mint-deep)">
         <span class="muted" style="font-size:13px">${L(lang,
           "موافق إن سحبي يظهر في صفحة الإثباتات باسمي الأول وحرف من اسم العيلة، جنب المبلغ والتاريخ. من غير ما تعلّم هنا، السحب بيظهر من غير اسم خالص. مش بنعرض رقم محفظتك ولا إيميلك في الحالتين.",
           "I agree to show my payout on the proofs page with my first name and one initial, next to the amount and the date. Without ticking this, the payout appears with no name at all. Your wallet number and email are never shown either way.")}</span>
@@ -2311,28 +2363,30 @@ async function meData(env, userId) {
   return { u, surveys, level, inLevel, refs: refs.c || 0, code: u.ref_code || ("MK" + String(userId).padStart(5, "0")) };
 }
 
-function mePage(m) {
+function mePage(m, lang = "ar") {
   const pct = Math.round((m.inLevel / 5) * 100);
-  return shell("حسابي · MintKash", `
-  ${nav("me")}
+  return shell(L(lang, "حسابي · MintKash", "My account · MintKash"), `
+  ${nav("app", lang)}
   <div class="card">
-    <div class="muted">المستوى</div>
+    <div class="muted">${L(lang, "المستوى", "Level")}</div>
     <div class="balance">${m.level}</div>
     <div style="height:10px;background:#EEF3EF;border-radius:999px;margin:12px 0 6px;overflow:hidden">
       <div style="height:100%;width:${pct}%;background:linear-gradient(90deg,var(--mint),var(--mint-deep))"></div>
     </div>
-    <p class="muted">${m.inLevel} من 5 استبيانات للمستوى اللي بعده · إجمالي ${m.surveys} استبيان</p>
+    <p class="muted">${L(lang,
+      `${m.inLevel} من 5 استبيانات للمستوى اللي بعده · إجمالي ${cnt(m.surveys, "ar", FORMS.survey.ar, FORMS.survey.en)}`,
+      `${m.inLevel} of 5 surveys to the next level · ${cnt(m.surveys, "en", FORMS.survey.ar, FORMS.survey.en)} in total`)}</p>
   </div>
   <div class="card" style="margin-top:14px">
-    <h3 style="font-size:15px;margin-bottom:8px">الإحالة</h3>
-    <p class="muted">كودك: <b dir="ltr">${m.code}</b></p>
-    <p class="muted" style="margin-top:6px">بتاخد ${num(REFERRAL_POINTS)} نقطة لكل صديق بيكمّل أول استبيان بعد ما يسجّل بكودك، مفيش مكافأة تسجيل.</p>
-    <div class="row" style="margin-top:10px"><span>أصدقاء مسجلين</span><b>${m.refs}</b></div>
-    <p class="muted" style="margin-top:10px;font-size:13px"><a href="/invite">صفحة الإحالة</a> فيها الكود واللينك وكل التفاصيل.</p>
-  </div>`);
+    <h3 style="font-size:15px;margin-bottom:8px">${L(lang, "الإحالة", "Referral")}</h3>
+    <p class="muted">${L(lang, "كودك", "Your code")}: <b dir="ltr">${m.code}</b></p>
+    <p class="muted" style="margin-top:6px">${L(lang,
+      `بتاخد ${num(REFERRAL_POINTS)} نقطة لكل صديق بيكمّل أول استبيان بعد ما يسجّل بكودك، مفيش مكافأة تسجيل.`,
+      `You earn ${num(REFERRAL_POINTS)} points for each friend who completes their first survey after signing up with your code. Signing up alone earns nothing.`)}</p>
+    <div class="row" style="margin-top:10px"><span>${L(lang, "أصدقاء مسجلين", "Friends signed up")}</span><b>${m.refs}</b></div>
+    <p class="muted" style="margin-top:10px;font-size:13px"><a href="/invite">${L(lang, "صفحة الإحالة", "The invite page")}</a> ${L(lang, "فيها الكود واللينك وكل التفاصيل.", "has your code, your link and the details.")}</p>
+  </div>`, "", lang);
 }
-
-
 
 // ---------------------------------------------------------------- referral, points, proofs, survey wall
 function invitePage(u, stats, lang = "ar") {
@@ -3199,7 +3253,7 @@ async function handle(request, env, ctx) {
     if (!userId) return new Response(null, { status: 303, headers: { Location: "/signup" } });
     await ensureSchema(env.DB);
     await logEvent(env, userId, "view", { path: "/play" });
-    return html(playPage(env, await gameStats(env, userId)));
+    return html(playPage(env, await gameStats(env, userId), lang));
   }
 
   if (path === "/ad") {
@@ -3328,7 +3382,7 @@ async function handle(request, env, ctx) {
     const userId = await readSession(env, request);
     if (!userId) return new Response(null, { status: 303, headers: { Location: "/signup" } });
     await ensureSchema(env.DB);
-    const rendered = await notificationsPage(env, userId);
+    const rendered = await notificationsPage(env, userId, lang);
     await env.DB.prepare("UPDATE notifications SET read_at=? WHERE user_id=? AND read_at IS NULL").bind(nowIso(), userId).run();
     return html(rendered);
   }
@@ -3414,7 +3468,7 @@ async function handle(request, env, ctx) {
     if (!userId) return new Response(null, { status: 303, headers: { Location: "/signup" } });
     const filter = url.searchParams.get("f") || "all";
     await logEvent(env, userId, "view", { path: "/discover" });
-    return html(discoverPage(filter, await loadOffers(env, filter)));
+    return html(discoverPage(filter, await loadOffers(env, filter), lang));
   }
 
   if (path.startsWith("/offer/")) {
@@ -3422,7 +3476,7 @@ async function handle(request, env, ctx) {
     if (!userId) return new Response(null, { status: 303, headers: { Location: "/signup" } });
     const id = Number(path.split("/")[2]);
     const all = await loadOffers(env, "all");
-    return html(offerPage(all.find((o) => Number(o.id) === id)));
+    return html(offerPage(all.find((o) => Number(o.id) === id), lang));
   }
 
   if (path === "/balance" || path === "/daily" || path === "/me") {
@@ -3431,7 +3485,7 @@ async function handle(request, env, ctx) {
     await ensureSchema(env.DB);
     if (path === "/balance") { await logEvent(env, userId, "view", { path: "/balance" }); return html(balancePage(await balanceData(env, userId), lang)); }
     if (path === "/daily") return html(dailyPage(await dailyData(env, userId), lang));
-    return html(mePage(await meData(env, userId)));
+    return html(mePage(await meData(env, userId), lang));
   }
 
   if (path === "/api/daily" && request.method === "POST") {
