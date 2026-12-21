@@ -22,6 +22,9 @@ const BASE = (process.env.BASE || "").replace(/\/+$/, "");
 const TR_SECRET = process.env.TR_SECRET_KEY || "";
 const PARTNER = process.env.TR_PARTNER_ID || "26329";
 const EXPECT_COMMIT = process.env.EXPECT_COMMIT || "";
+// A short SHA is how a person pins a commit; /api/health reports the full one. Compare prefixes so a
+// correct deploy is not failed by the length of the string the runner happened to type.
+const commitMatches = (live) => !!EXPECT_COMMIT && !!live && String(live).startsWith(EXPECT_COMMIT);
 const ADMIN_TOKEN = process.env.ADMIN_TOKEN || "";
 
 // Product numbers these checks depend on. Changing one of them is a product decision, not a test fix:
@@ -198,8 +201,8 @@ async function main() {
   let h = await req("GET", "/api/health");
   // Cloudflare serves a fresh deployment from some edges before others, so a single read straight after
   // a deploy can still show the previous commit. Wait it out rather than failing a good deploy on a race.
-  if (EXPECT_COMMIT && !(h.json && h.json.commit === EXPECT_COMMIT)) {
-    for (let i = 0; i < 6 && !(h.json && h.json.commit === EXPECT_COMMIT); i++) {
+  if (EXPECT_COMMIT && !commitMatches(h.json && h.json.commit)) {
+    for (let i = 0; i < 6 && !commitMatches(h.json && h.json.commit); i++) {
       await sleep(3000);
       h = await req("GET", "/api/health");
     }
@@ -211,7 +214,7 @@ async function main() {
   check("health reports the postback ceilings", Number(TR_CAPS.maxPoints) > 0 && Number(TR_CAPS.dailyPoints) > 0,
     JSON.stringify(TR_CAPS));
   if (EXPECT_COMMIT) {
-    check("deployed commit matches the one being promoted", h.json && h.json.commit === EXPECT_COMMIT,
+    check("deployed commit matches the one being promoted", commitMatches(h.json && h.json.commit),
       `deployed ${h.json && h.json.commit} expected ${EXPECT_COMMIT}`);
   }
 
