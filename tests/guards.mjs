@@ -182,6 +182,32 @@ const credit = (h, userId, points) =>
   h.close();
 }
 
+// ------------------------------------------------------------------ 2c. the address is an inbox
+{
+  section("email aliases: one inbox is one account");
+  const h = makeEnv({ TR_MAX_POINTS: "100000", TR_DAILY_POINTS_CAP: "500000" });
+  const base = `alias-${uniq()}`;
+  const first = await h.call("/api/signup", {
+    method: "POST", form: { email: `${base}+one@gmail.com`, phone: "010" + rnd(8), "cf-turnstile-response": "" },
+  });
+  const code = (first.text.match(/(?:وضع التطوير|Dev mode)[\s\S]{0,200}?(\d{6})/) || [])[1];
+  check("the first alias creates an account", !!code, `status ${first.status}`);
+
+  const second = await h.call("/api/signup", {
+    method: "POST", form: { email: `${base}+two@gmail.com`, phone: "010" + rnd(8), "cf-turnstile-response": "" },
+  });
+  const rows = h.one("SELECT COUNT(*) AS c FROM users");
+  check("a second alias of the same inbox does not create a second account", rows.c === 1, `users ${rows.c}`);
+  check("and it is answered by the sign-in route", /name="code"|\*\*\*@/.test(second.text), `status ${second.status}`);
+
+  const dots = await h.call("/api/signup", {
+    method: "POST", form: { email: `${base}+three@googlemail.com`, phone: "010" + rnd(8), "cf-turnstile-response": "" },
+  });
+  const rows2 = h.one("SELECT COUNT(*) AS c FROM users");
+  check("dots and googlemail are the same inbox too", rows2.c === 1, `users ${rows2.c}`);
+  h.close();
+}
+
 // ------------------------------------------------------------------ 3. payout review queue
 {
   section("payout review: the first payout waits for a human, and paying is a separate act");

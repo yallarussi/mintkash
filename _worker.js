@@ -151,6 +151,24 @@ async function hmac(secret, msg) {
   return b64url(await crypto.subtle.sign("HMAC", key, enc.encode(msg)));
 }
 
+// An address is an identity only if it is the same string every time. Gmail ignores dots and treats
+// +tag as the same inbox, so basel+1@gmail.com and basel+2@gmail.com were two accounts for one person
+// under the old rule: the "one account per person" guard could be walked around with a plus sign.
+// Normalising is what makes an email address mean an inbox rather than a string.
+function normalizeEmail(raw) {
+  const e = String(raw || "").trim().toLowerCase();
+  const at = e.lastIndexOf("@");
+  if (at < 0) return e;
+  let local = e.slice(0, at);
+  let domain = e.slice(at + 1);
+  const plus = local.indexOf("+");
+  if (plus > 0) local = local.slice(0, plus);
+  // googlemail.com and gmail.com are the same inbox, and Gmail ignores dots in the local part.
+  if (domain === "googlemail.com") domain = "gmail.com";
+  if (domain === "gmail.com") local = local.replace(/\./g, "");
+  return `${local}@${domain}`;
+}
+
 function langOf(request, url) {
   const q = url && url.searchParams.get("lang");
   if (q === "en" || q === "ar") return q;
@@ -1284,7 +1302,8 @@ async function handleSignup(env, request, lang = "ar") {
   const ip = request.headers.get("CF-Connecting-IP") || "";
   const cf = request.cf || {};
   const form = await request.formData();
-  const email = String(form.get("email") || "").trim().toLowerCase();
+  const emailRaw = String(form.get("email") || "").trim().toLowerCase();
+  const email = normalizeEmail(emailRaw);
   const phone = String(form.get("phone") || "").replace(/[^0-9]/g, "");
   const tsToken = String(form.get("cf-turnstile-response") || "");
 
@@ -1307,7 +1326,9 @@ async function handleSignup(env, request, lang = "ar") {
   // says which numbers are already spoken for. An account is reachable with either one, and the login
   // code always goes to the address on the account, never to an address the caller typed. That rule is
   // the whole of the security here.
-  const byEmail = await env.DB.prepare("SELECT * FROM users WHERE email=?").bind(email).first();
+  // Raw as well as normalised, so a row created before normalisation still answers to the address
+  // its owner types.
+  const byEmail = await env.DB.prepare("SELECT * FROM users WHERE email=? OR email=?").bind(email, emailRaw).first();
   const byPhone = await env.DB.prepare("SELECT * FROM users WHERE phone=?").bind(phone).first();
   const account = byEmail || byPhone || null;
   let userId;
@@ -1465,10 +1486,11 @@ async function handleSignup(env, request, lang = "ar") {
 
 async function handleVerify(env, request, lang = "ar") {
   const form = await request.formData();
-  const email = String(form.get("email") || "").trim().toLowerCase();
+  const emailRaw = String(form.get("email") || "").trim().toLowerCase();
+  const email = normalizeEmail(emailRaw);
   const code = String(form.get("code") || "").trim();
   if (String(form.get("lang") || "") === "en") lang = "en";
-  const u = await env.DB.prepare("SELECT * FROM users WHERE email=?").bind(email).first();
+  const u = await env.DB.prepare("SELECT * FROM users WHERE email=? OR email=?").bind(email, emailRaw).first();
   if (!u) return html(signupPage(L(lang, "الحساب مش موجود.", "No such account."), env.TURNSTILE_SITE_KEY, false, lang), 404);
 
   const row = await env.DB.prepare(
