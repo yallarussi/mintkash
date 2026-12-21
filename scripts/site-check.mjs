@@ -25,6 +25,19 @@ import { join, relative } from "node:path";
 const SITE = process.argv[2] || "site";
 const AR = "\\u0621-\\u064A";
 
+// DEPLOY_APP_ONLY=1 ships the app project alone: the marketing tree is not in that deploy, so this
+// gate has nothing to judge and must not block it. Only the marketing trees below are skipped — an
+// explicit path to anything else is still checked, and no app check lives in this file.
+const APP_ONLY = process.env.DEPLOY_APP_ONLY === "1";
+const MARKETING_TREES = new Set(["site"]);
+if (APP_ONLY && MARKETING_TREES.has(SITE)) {
+  console.log(
+    `DEPLOY_APP_ONLY=1 — ${SITE}/ is not part of this deploy, so the site copy gate is skipped. ` +
+      "This script checks marketing copy only; the app gates (verify-artifact, smoke) still run in deploy.sh."
+  );
+  process.exit(0);
+}
+
 // Assertions that the system is up right now. [regex, what to write instead]
 const STATE_CLAIMS = [
   [new RegExp(`(?<![${AR}])(مفتوح|مفتوحة|مفتوحين)(?![${AR}])`), "قول إن التسجيل مجاني، مش إنه مفتوح"],
