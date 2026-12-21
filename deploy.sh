@@ -53,6 +53,20 @@ previous_deployment() { # project
     | jq -r --arg live "$live" '[.result[] | select(.id != $live)][0].id // empty'
 }
 
+settle_commit() { # url commit -> 0 when two reads five seconds apart agree
+  local url="$1" commit="$2" i live
+  for i in $(seq 1 12); do
+    live=$(curl -s "$url/api/health" | jq -r '.commit // empty' 2>/dev/null || true)
+    if [ "$live" = "$commit" ]; then
+      sleep 5
+      live=$(curl -s "$url/api/health" | jq -r '.commit // empty' 2>/dev/null || true)
+      if [ "$live" = "$commit" ]; then return 0; fi
+    fi
+    sleep 3
+  done
+  return 1
+}
+
 wait_for_commit() { # url project commit -> 0 when the live deployment reports that commit
   local url="$1" project="$2" commit="$3" i
   for i in $(seq 1 40); do
@@ -358,6 +372,10 @@ fi
 say "production -> $PROD_PROJECT"
 deploy_one "$PROD_PROJECT" main
 wait_for_commit "$PROD_URL" "$PROD_PROJECT" "$COMMIT" || { red "production did not report $COMMIT; roll back with ./deploy.sh rollback"; exit 1; }
+# One matching read is not proof the estate moved: the edge can answer from a colo that already has
+# the new deployment and from one that still has the old one. On 21 December the smoke read the old
+# commit straight after a correct deploy and told the operator to roll back a good release.
+settle_commit "$PROD_URL" "$COMMIT" || { red "production is still answering as two deployments; not rolling back, look at it"; exit 1; }
 
 say "smoke on production"
 node scripts/smoke.mjs --base "$PROD_URL" --commit "$COMMIT" || { red "production smoke failed; roll back with ./deploy.sh rollback"; exit 1; }
