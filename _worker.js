@@ -813,6 +813,7 @@ const shell = (title, body, extraHead = "", lang = "ar") => `<!DOCTYPE html>
   .copy input{font-size:13px;font-family:ui-monospace,Menlo,monospace;direction:ltr}
   .copy button{margin-top:0;width:auto;padding:0 16px;font-size:13px}
   /* the payout is the main action on the balance screen, so it looks like the primary button */
+  .short-goal{margin-top:14px;padding:15px;border-radius:12px;background:var(--wash);color:var(--mint-deep);font-weight:800;font-size:15px;text-align:center}
   a.btn{display:block;text-align:center;text-decoration:none;margin-top:14px;padding:15px;border-radius:12px;background:linear-gradient(145deg,var(--mint),var(--mint-deep));color:#fff;font-weight:800;font-size:16px}
   .wall{position:fixed;inset:0;background:#fff;display:flex;flex-direction:column;z-index:9}
   .wall header{display:flex;align-items:center;gap:10px;padding:10px 14px;border-bottom:1px solid var(--line);font-weight:800;font-size:14px}
@@ -1052,7 +1053,7 @@ function dashboardPage(u, stats, withdrawals, daily, env, tasks, lang = "ar") {
 
   <div class="card" id="mk-push-card" style="display:none">
     <h3 style="font-size:15px;margin-bottom:6px">${L(lang, "تنبيهات الموبايل", "Phone notifications")}</h3>
-    <p class="muted" style="font-size:13px">${L(lang, "هنبعتلك تنبيه واحد في اليوم لما مكافأة اليوم تبقى مستنياك. مفيش إعلانات ولا رسايل زيادة.", "One notification a day, when your daily reward is waiting. No ads, no extra messages.")}</p>
+    <p class="muted" style="font-size:13px">${L(lang, "هنبعتلك تنبيه واحد في اليوم لما مكافأة اليوم تبقى مستنياك. مفيش إعلانات في التطبيق ولا رسايل زيادة.", "One notification a day, when your daily reward is waiting. No ads in the app, and no extra messages.")}</p>
     <button type="button" id="mk-push-btn" style="margin-top:12px">${L(lang, "شغّل التنبيهات", "Turn on notifications")}</button>
     <p class="muted" id="mk-push-state" style="font-size:12.5px;margin-top:8px"></p>
   </div>
@@ -1179,10 +1180,10 @@ const GAME_BOOT_JS = `
 // مش دقة قراءة النتيجة، عشان الجولة الواحدة ما تساويش أكتر من 5 نقاط مهما حصل.
 const GAMES = {
   motaharrak:   { title: "متحركش", titleEn: "Don't Move", desc: "حط صباعك على الشاشة وثبّت. أي حركة تخسرك الجولة.", descEn: "Hold your finger still on the screen. Any movement loses the round.", max: 300000, minScore: 10000, minElapsed: 0, unit: "ثانية", unitEn: "sec", scale: 1000, ready: true },
-  reaction:     { title: "رد فعل", titleEn: "Reaction", desc: "دوس على الهدف بأسرع ما تقدر قبل ما يختفي. 30 ثانية.", descEn: "Hit the target as fast as you can before it disappears. 30 seconds.", max: 250, minScore: 8, minElapsed: 24000, unit: "هدف", unitEn: "hits", scale: 1, ready: true },
-  "shift-change": { title: "تغيير الوردية", titleEn: "Shift Change", desc: "قدّم الطلبات للزبائن صح قبل ما الوقت يخلص.", descEn: "Serve the orders correctly before the time runs out.", max: 500, minScore: 0, minElapsed: 45000, claimAfter: 45, unit: "طلب", unitEn: "orders", scale: 1, ready: true },
-  snareway:     { title: "سنيرواي", titleEn: "Snareway", desc: "اجري واتفادى الفخاخ، وكمّل أطول مسافة.", descEn: "Run and dodge the traps, and cover the longest distance.", max: 100000, minScore: 0, minElapsed: 45000, claimAfter: 45, unit: "متر", unitEn: "m", scale: 1, ready: true },
-  "full-tray":  { title: "الصينية", titleEn: "Full Tray", desc: "شيل الصينية ووصّل الأوردرات من غير ما تقع.", descEn: "Carry the tray and deliver the orders without dropping it.", max: 500, minScore: 0, minElapsed: 45000, claimAfter: 45, unit: "طلب", unitEn: "orders", scale: 1, ready: true },
+  reaction:     { en: true, title: "رد فعل", titleEn: "Reaction", desc: "دوس على الهدف بأسرع ما تقدر قبل ما يختفي. 30 ثانية.", descEn: "Hit the target as fast as you can before it disappears. 30 seconds.", max: 250, minScore: 8, minElapsed: 24000, unit: "هدف", unitEn: "hits", scale: 1, ready: true },
+  "shift-change": { en: true, title: "تغيير الوردية", titleEn: "Shift Change", desc: "قدّم الطلبات للزبائن صح قبل ما الوقت يخلص.", descEn: "Serve the orders correctly before the time runs out.", max: 500, minScore: 0, minElapsed: 45000, claimAfter: 45, unit: "طلب", unitEn: "orders", scale: 1, ready: true },
+  snareway:     { en: true, title: "سنيرواي", titleEn: "Snareway", desc: "اجري واتفادى الفخاخ، وكمّل أطول مسافة.", descEn: "Run and dodge the traps, and cover the longest distance.", max: 100000, minScore: 0, minElapsed: 45000, claimAfter: 45, unit: "متر", unitEn: "m", scale: 1, ready: true },
+  "full-tray":  { en: true, title: "الصينية", titleEn: "Full Tray", desc: "شيل الصينية ووصّل الأوردرات من غير ما تقع.", descEn: "Carry the tray and deliver the orders without dropping it.", max: 500, minScore: 0, minElapsed: 45000, claimAfter: 45, unit: "طلب", unitEn: "orders", scale: 1, ready: true },
   memory:       { title: "ذاكرة", titleEn: "Memory", desc: "اقلِب الكروت وافتكر مكان الأزواج.", descEn: "Flip the cards and remember where the pairs are.", max: 40, minScore: 3, minElapsed: 24000, unit: "زوج", unitEn: "pairs", scale: 1, ready: false },
   math:         { title: "حساب سريع", titleEn: "Quick Maths", desc: "جاوب على أكبر عدد من العمليات في 30 ثانية.", descEn: "Answer as many sums as you can in 30 seconds.", max: 60, minScore: 5, minElapsed: 24000, unit: "إجابة", unitEn: "answers", scale: 1, ready: false },
   precision:    { title: "دقة", titleEn: "Precision", desc: "وقّف المؤشر جوه المنطقة الصح.", descEn: "Stop the marker inside the right zone.", max: 60, minScore: 5, minElapsed: 24000, unit: "ضربة", unitEn: "hits", scale: 1, ready: false },
@@ -1352,6 +1353,10 @@ function playPage(env, g, lang = "ar") {
     const cfg = GAMES[slug];
     // an English-only game is not shown in an Arabic app: it undercuts the whole positioning
     if (cfg.enOnly) return "";
+    // and the mirror image: a game with no English inside it is not offered to an English reader.
+    // Offering it is a promise the game breaks on the next tap. games/README.md has the rule; the
+    // flag and the files are kept in step by tests/guards.mjs.
+    if (lang === "en" && !cfg.en) return "";
     const best = g.best[slug];
     const unit = lang === "en" ? (cfg.unitEn || cfg.unit) : cfg.unit;
     const bestTxt = best ? (best / cfg.scale).toFixed(cfg.scale === 1 ? 0 : 1) + " " + unit : L(lang, "لسه مفيش", "none yet");
@@ -2381,7 +2386,21 @@ function balancePage(b, lang = "ar") {
     <div class="muted">${L(lang, "متاح للسحب", "Available")}</div>
     <div class="balance">${num(pts(b.available))} <span style="font-size:18px;color:var(--muted)">${L(lang, "نقطة", "points")}</span></div>
     <div class="muted" style="font-size:15px">= ${egp(b.available)} ${L(lang, "جنيه", "EGP")}</div>
-    <a class="btn" href="/withdraw">${L(lang, "اسحب فلوسك", "Take your money out")}</a>
+    ${(() => {
+      // A big green button that cannot do the thing it names is the first thing a new account sees,
+      // and every new account has zero. Below the minimum, the button becomes the truth instead:
+      // how much is still missing, in points, from where they are right now.
+      const minPiasters = (b.paid || 0) > 0 ? MIN_NEXT_WITHDRAW : MIN_FIRST_WITHDRAW;
+      const short = minPiasters - b.available;
+      if (short <= 0) {
+        return `<a class="btn" href="/withdraw">${L(lang, "اسحب فلوسك", "Take your money out")}</a>`;
+      }
+      const shortPts = Math.ceil(short / PIASTERS_PER_POINT);
+      const first = (b.paid || 0) === 0;
+      return `<div class="short-goal">${first
+        ? L(lang, `فاضل ${num(shortPts)} نقطة لأول سحب`, `${num(shortPts)} points to your first payout`)
+        : L(lang, `فاضل ${num(shortPts)} نقطة للسحب الجاي`, `${num(shortPts)} points to your next payout`)}</div>`;
+    })()}
     <div class="row" style="margin-top:12px"><span>${L(lang, "معلّق (طلب سحب قيد المراجعة)", "On hold (payout under review)")}</span><b>${num(pts(b.pendingAmount || 0))} ${L(lang, "نقطة", "pts")}</b></div>
     <div class="row"><span>${L(lang, "اتدفع لك قبل كده", "Paid to you so far")}</span><b>${egp(b.paid || 0)} ${L(lang, "جنيه", "EGP")}</b></div>
     <div class="row"><span>${L(lang, "إجمالي رصيدك", "Total balance")}</span><b>${both(b.total || 0, lang)}</b></div>
@@ -3373,6 +3392,8 @@ async function handle(request, env, ctx) {
   if (gameSlug && gameSlug.indexOf(".") === -1) {
     const slug = gameSlug;
     if (!GAMES[slug] || !GAMES[slug].ready) return new Response(null, { status: 303, headers: { Location: "/play" } });
+    // an English reader who follows an old link to a game with no English inside lands on /play
+    if (langOf(request, url) === "en" && !GAMES[slug].en) return new Response(null, { status: 303, headers: { Location: "/play" } });
     const userId = await sessionUser(env, request);
     if (!userId) return new Response(null, { status: 303, headers: { Location: "/signup" } });
     await ensureSchema(env.DB);
@@ -3676,4 +3697,4 @@ async function handle(request, env, ctx) {
   return asset;
 }
 
-export { notifText, proofDisplay, daysToFirstPayout, STREAK_LADDER, GAME_POINTS_PER_ROUND, GAME_ROUNDS_PER_DAY, MIN_FIRST_WITHDRAW, streakReward, pts, ptsToPiasters };
+export { notifText, proofDisplay, daysToFirstPayout, STREAK_LADDER, GAME_POINTS_PER_ROUND, GAME_ROUNDS_PER_DAY, MIN_FIRST_WITHDRAW, streakReward, pts, ptsToPiasters, GAMES };

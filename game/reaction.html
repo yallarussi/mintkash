@@ -1,10 +1,110 @@
 <!doctype html>
-<html lang="ar" dir="rtl">
+<html lang="en" dir="ltr">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="theme-color" content="#0b0f14">
-<title>رد فعل · MintKash</title>
+<title>Reaction · MintKash</title>
+<script id="mk-l10n">
+/* ------------------------------------------------------------------
+   MintKash localisation layer.
+   One file, two languages. The English string is the source of truth in
+   the markup and in the game code; the dictionary below is the only place
+   Arabic lives. Language comes from window.MK_GAME.lang (set by the
+   worker), or ?lang= when the file is opened directly.
+   ------------------------------------------------------------------ */
+(function(){
+  var D = {
+    "Reaction · MintKash": "رد فعل · MintKash",
+    "Reaction": "رد فعل",
+    "Back": "رجوع",
+    "Time": "الوقت",
+    "s": "ث",
+    "Score:": "النتيجة:",
+    "Tap the green circle as fast as you can before it disappears. You have 30 seconds.": "دوس على الدايرة الخضرا بأسرع ما تقدر قبل ما تختفي. عندك 30 ثانية.",
+    "Your best: none yet": "أحسن نتيجة ليك: لسه مفيش",
+    "Round ceiling: 250 hits": "سقف الجولة 250 هدف",
+    "Let\u2019s start": "يلا نبدأ",
+    "30 seconds are up": "خلصت الـ30 ثانية",
+    "hits": "هدف",
+    "Again": "تاني",
+    "Go!": "يلا!"
+  };
+  var R = [
+    [/^Your best: (\d+) hits$/, "أحسن نتيجة ليك: $1 هدف"]
+  ];
+  var C = {};
+  var _lang = null;
+  function lang(){
+    if (_lang) return _lang;
+    var m = (location.search || '').match(/[?&]lang=(ar|en)/);
+    if (m) { _lang = m[1]; return _lang; }
+    var g = window.MK_GAME || {};
+    _lang = (g.lang === 'en') ? 'en' : 'ar';
+    return _lang;
+  }
+  function tr(s){
+    if (typeof s !== 'string') return s;
+    if (lang() !== 'ar') return s;
+    if (C.hasOwnProperty(s)) return C[s];
+    var t = s.trim(), out = s;
+    if (!t) { C[s] = s; return s; }
+    if (Object.prototype.hasOwnProperty.call(D, t)) out = s.replace(t, D[t]);
+    else {
+      for (var i = 0; i < R.length; i++) {
+        if (R[i][0].test(t)) { out = s.replace(t, t.replace(R[i][0], R[i][1])); break; }
+      }
+    }
+    C[s] = out;
+    return out;
+  }
+  window.MK_T = tr;
+  try {
+    var p = CanvasRenderingContext2D.prototype, f = p.fillText, g = p.strokeText;
+    p.fillText = function(t, x, y, w){ return f.call(this, tr(String(t)), x, y, w); };
+    p.strokeText = function(t, x, y, w){ return g.call(this, tr(String(t)), x, y, w); };
+  } catch (e) {}
+  function attrs(el){
+    var A = ['placeholder', 'title', 'aria-label', 'alt'];
+    for (var i = 0; i < A.length; i++) {
+      var v = el.getAttribute && el.getAttribute(A[i]);
+      if (!v) continue;
+      var t = tr(v);
+      if (t !== v) el.setAttribute(A[i], t);
+    }
+  }
+  function walk(root){
+    if (!root) return;
+    if (root.nodeType === 3) { var v = tr(root.nodeValue); if (v !== root.nodeValue) root.nodeValue = v; return; }
+    if (root.nodeType !== 1) return;
+    var w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, null), n, hits = [];
+    while ((n = w.nextNode())) { var t = tr(n.nodeValue); if (t !== n.nodeValue) hits.push([n, t]); }
+    for (var i = 0; i < hits.length; i++) hits[i][0].nodeValue = hits[i][1];
+    attrs(root);
+    if (root.querySelectorAll) {
+      var els = root.querySelectorAll('[placeholder],[title],[aria-label],[alt]');
+      for (var j = 0; j < els.length; j++) attrs(els[j]);
+    }
+  }
+  function boot(){
+    if (lang() !== 'ar') return;
+    document.documentElement.lang = 'ar';
+    document.documentElement.dir = 'rtl';
+    document.title = tr(document.title);
+    walk(document.body);
+    var mo = new MutationObserver(function(ms){
+      for (var i = 0; i < ms.length; i++) {
+        var m = ms[i];
+        if (m.type === 'characterData') { var v = tr(m.target.nodeValue); if (v !== m.target.nodeValue) m.target.nodeValue = v; }
+        else { for (var k = 0; k < m.addedNodes.length; k++) walk(m.addedNodes[k]); }
+      }
+    });
+    mo.observe(document.body, { subtree: true, childList: true, characterData: true });
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
+  else boot();
+})();
+</script>
 <style>
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{height:100%;margin:0;overflow:hidden;background:#0b0f14;color:#eef3f8;
@@ -39,30 +139,35 @@ p{margin:0;color:#8fa3b8;font-size:15px;line-height:1.6;max-width:30ch}
   width:38px;height:38px;border-radius:999px;display:grid;place-items:center;text-decoration:none;
   font:900 20px/1 system-ui;background:rgba(255,255,255,.14);color:#eef3f8}
 #mk-out{color:#3ddc97}
+/* Arabic: an explicit Arabic font, no letter-spacing, and the HUD padding flips with the direction */
+html[dir="rtl"] body,html[dir="rtl"] button{font-family:'Cairo','Noto Sans Arabic','Noto Sans Arabic UI',system-ui,-apple-system,'Segoe UI',sans-serif}
+html[dir="rtl"] *{letter-spacing:normal !important}
+html[dir="rtl"] #bar{margin-left:0;margin-right:46px}
+html[dir="rtl"] #hud{padding-left:0;padding-right:52px}
 </style>
 </head>
 <body>
-<a class="back" href="/play" aria-label="رجوع">×</a>
+<a class="back" href="/play" aria-label="Back">×</a>
 <div id="wrap">
   <div id="bar"><div id="barFill"></div></div>
-  <div id="hud"><span>الوقت <b id="left">30</b>ث</span><span class="pill">النتيجة: <b id="score">0</b></span></div>
+  <div id="hud"><span>Time <b id="left">30</b><span class="unit">s</span></span><span class="pill">Score: <b id="score">0</b></span></div>
   <div id="arena">
     <div id="flash"></div>
     <div id="target"></div>
     <div id="count">3</div>
     <section class="screen on" id="s-start">
-      <h1>رد فعل</h1>
-      <p>دوس على الدايرة الخضرا بأسرع ما تقدر قبل ما تختفي. عندك 30 ثانية.</p>
-      <p id="best" style="font-size:13px">أحسن نتيجة ليك: لسه مفيش</p>
-      <p style="font-size:12px;opacity:.75">سقف الجولة 250 هدف</p>
-      <button class="btn" id="startBtn">يلا نبدأ</button>
+      <h1>Reaction</h1>
+      <p>Tap the green circle as fast as you can before it disappears. You have 30 seconds.</p>
+      <p id="best" style="font-size:13px">Your best: none yet</p>
+      <p style="font-size:12px;opacity:.75">Round ceiling: 250 hits</p>
+      <button class="btn" id="startBtn">Let’s start</button>
     </section>
     <section class="screen" id="s-end">
-      <p style="color:#eef3f8;font-weight:800;font-size:19px">خلصت الـ30 ثانية</p>
+      <p style="color:#eef3f8;font-weight:800;font-size:19px">30 seconds are up</p>
       <div class="big" id="endScore">0</div>
-      <p>هدف اتضرب</p>
+      <p>hits</p>
       <p id="endBest" style="font-size:13px"></p>
-      <button class="btn" id="againBtn">تاني</button>
+      <button class="btn" id="againBtn">Again</button>
     </section>
   </div>
 </div>
@@ -76,8 +181,8 @@ p{margin:0;color:#8fa3b8;font-size:15px;line-height:1.6;max-width:30ch}
   var barFill = document.getElementById('barFill'), flash = document.getElementById('flash');
   var endScore = document.getElementById('endScore'), endBest = document.getElementById('endBest');
   var bestEl = document.getElementById('best');
-  // سقف الجولة: نفس الرقم اللي السيرفر بيقبله (250). اللعبة بتوقف العدّ عنده،
-  // فمفيش لاعب شاطر بياخد جولته وتترفض بعد كده.
+  // The round ceiling is the same number the server accepts (250). The game stops counting there,
+  // so a fast player never finishes a round that is then rejected.
   var CEILING = 250;
   var hits = 0, running = false, endsAt = 0, lifeTimer = 0, tickTimer = 0, currentLife = FIRST_LIFE;
 
@@ -85,7 +190,7 @@ p{margin:0;color:#8fa3b8;font-size:15px;line-height:1.6;max-width:30ch}
   function saveBest(v){ try { localStorage.setItem('mk_reaction_best', String(v)); } catch(e){} }
   function paintBest(){
     var b = best();
-    bestEl.textContent = b > 0 ? ('أحسن نتيجة ليك: ' + b + ' هدف') : 'أحسن نتيجة ليك: لسه مفيش';
+    bestEl.textContent = b > 0 ? ('Your best: ' + b + ' hits') : 'Your best: none yet';
   }
   paintBest();
 
@@ -143,7 +248,7 @@ p{margin:0;color:#8fa3b8;font-size:15px;line-height:1.6;max-width:30ch}
     if (hits > b) { saveBest(hits); }
     paintBest();
     endScore.textContent = String(hits);
-    endBest.textContent = hits > b ? 'رقم قياسي جديد!' : ('أحسن نتيجة ليك: ' + Math.max(b, hits) + ' هدف');
+    endBest.textContent = hits > b ? 'New record!' : ('Your best: ' + Math.max(b, hits) + ' hits');
     sEnd.classList.add('on');
     if (window.MKReport) window.MKReport(hits);
   }
@@ -159,7 +264,7 @@ p{margin:0;color:#8fa3b8;font-size:15px;line-height:1.6;max-width:30ch}
       n--;
       if (n > 0) { countEl.textContent = String(n); return; }
       clearInterval(iv);
-      countEl.textContent = 'يلا!';
+      countEl.textContent = 'Go!';
       setTimeout(function(){
         countEl.classList.remove('on');
         running = true;

@@ -35,7 +35,9 @@ export function tableRows(rows = 8) {
     const totalPts = daily + games;
     cumulative += totalPts;
     out.push(
-      `<tr><td>${day}</td><td>${egp(ptsToPiasters(games))} جنيه</td><td>${egp(ptsToPiasters(daily))} جنيه</td><td>${egp(ptsToPiasters(totalPts))} جنيه</td><td>${egp(ptsToPiasters(cumulative)).replace(/\.00$/, "")}</td></tr>`
+      // the unit lives in the table's caption, not in every cell: five columns each repeating
+      // "جنيه" pushed the table past a 320px screen
+      `<tr><td>${day}</td><td>${egp(ptsToPiasters(games))}</td><td>${egp(ptsToPiasters(daily))}</td><td>${egp(ptsToPiasters(totalPts))}</td><td>${egp(ptsToPiasters(cumulative)).replace(/\.00$/, "")}</td></tr>`
     );
   }
   return out.join("");

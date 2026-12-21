@@ -701,6 +701,16 @@ async function main() {
   check("the balance screen carries the payout button", balPage.status === 200 && /href="\/withdraw"/.test(balPage.text),
     `status ${balPage.status}`);
 
+  // Every new account starts at zero, so the first thing it sees must not be a button that promises
+  // a payout it cannot make. Below the minimum the button has to say what is still missing.
+  const fresh = await newUser("zero");
+  const zeroBal = await req("GET", "/balance", { jar: fresh.jar });
+  check("a new account is not offered a payout button it cannot use",
+    zeroBal.status === 200 && !/href="\/withdraw"/.test(zeroBal.text), `status ${zeroBal.status}`);
+  const zeroNeeds = /([\d,]{3,})\s*(?:نقطة|points)/.exec(zeroBal.text.replace(/<[^>]+>/g, " "));
+  check("it says how many points are still missing", !!zeroNeeds && Number(String(zeroNeeds[1]).replace(/,/g, "")) > 0,
+    zeroNeeds ? zeroNeeds[0] : "no missing-points line on the balance screen");
+
   console.log(`\n${checks - failures}/${checks} checks passed` + (skipped ? `, ${skipped} skipped (needs ADMIN_TOKEN)` : ""));
   if (failures) {
     console.log(`\nFAILED: ${failures} check(s). Do not deploy.`);

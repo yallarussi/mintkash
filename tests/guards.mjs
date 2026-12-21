@@ -13,6 +13,8 @@
  *   node tests/guards.mjs
  */
 import { makeEnv, newUser, trSign, uniq, rnd } from "./harness.mjs";
+import { GAMES } from "../_worker.js";
+import { readFileSync } from "node:fs";
 
 let failures = 0;
 let checks = 0;
@@ -593,6 +595,52 @@ const credit = (h, userId, points) =>
     h2.one("SELECT COUNT(*) AS c FROM users").c === 4, `users ${h2.one("SELECT COUNT(*) AS c FROM users").c}`);
   h2.close();
   h.close();
+}
+
+// ---------------------------------------------------------------- the games
+// A game with no English inside it is not "untranslated": it is broken for an English player, who
+// taps an English card and lands in an Arabic screen. So the two things are kept in step here:
+// a game may be offered to an English reader only if its file carries the localisation block.
+section("games speak both languages");
+{
+  const strip = (html) => html.replace(/<script id="mk-l10n">[\s\S]*?<\/script>/, "")
+    .replace(/<!--[\s\S]*?-->/g, "").replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/[^\n]*/g, "");
+  for (const [slug, cfg] of Object.entries(GAMES)) {
+    const file = new URL(`../game/${slug}.html`, import.meta.url);
+    let html = "";
+    try { html = readFileSync(file, "utf8"); } catch (e) { html = ""; }
+    const exists = !!html;
+    // a game that is not ready yet is a card that says "soon": it needs no file until it ships
+    if (cfg.ready) check(`the file for ${slug} exists`, exists, `game/${slug}.html`);
+    if (!exists) continue;
+    const hasL10n = /<script id="mk-l10n">/.test(html);
+    check(`"${slug}" is offered in English only if the game speaks English`, hasL10n === !!cfg.en,
+      `file has the block: ${hasL10n}, registry says en: ${!!cfg.en}`);
+    if (!hasL10n) continue;
+    const leftover = strip(html).match(/[\u0600-\u06FF]/g) || [];
+    check(`"${slug}" keeps every Arabic word inside the dictionary`, leftover.length === 0,
+      `${leftover.length} Arabic character(s) outside the block`);
+  }
+}
+
+// ---------------------------------------------------------------- the words
+// Every fix in this batch is a sentence or a column that can quietly drift back. Each one gets a
+// check that fails if it does.
+section("the words cannot drift back");
+{
+  const howMuch = readFileSync(new URL("../site/guides/how-much/index.html", import.meta.url), "utf8");
+  const rows = (howMuch.match(/<tbody data-mk-table="day-by-day">([\s\S]*?)<\/tbody>/) || [, ""])[1];
+  check("the day-by-day cells carry numbers only, the unit lives in the caption",
+    rows.length > 0 && !/جنيه/.test(rows), `${(rows.match(/جنيه/g) || []).length} unit(s) still in the cells`);
+  check("and the table says which currency it is in", /<caption[^>]*>[^<]*جنيه/.test(howMuch));
+
+  const en = readFileSync(new URL("../site/en/index.html", import.meta.url), "utf8");
+  check("the english site pays the referral at the payout, not at the survey",
+    !/after their first survey/i.test(en) && /first payout/i.test(en));
+
+  const worker = readFileSync(new URL("../_worker.js", import.meta.url), "utf8");
+  check("the ad promise is scoped to the app, where it is true",
+    /مفيش إعلانات في التطبيق/.test(worker) && /No ads in the app/.test(worker));
 }
 
 console.log(`\n${checks - failures}/${checks} guard checks passed`);
