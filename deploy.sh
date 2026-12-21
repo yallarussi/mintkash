@@ -361,6 +361,15 @@ if ! node tests/signup-order.mjs; then
   exit 1
 fi
 
+# The guards the money depends on: one payout a day, one account a phone, a proof before points, a
+# review before a payout, one set of limits. They live in tests/guards.mjs, and a guard with no gate
+# in front of the deploy is a guard nobody runs.
+say "money guards"
+if ! node tests/guards.mjs; then
+  red "a money guard refuses the wrong thing; nothing was deployed"
+  exit 1
+fi
+
 # No ad network inside the app. The same network served a gambling ad and fake browser
 # notifications on yallarussi, and the app is the surface a signed-in user sits inside.
 say "no ad network in the app"

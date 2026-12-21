@@ -291,15 +291,6 @@ async function ensureSchema(db) {
     "CREATE TABLE IF NOT EXISTS reversals(id INTEGER PRIMARY KEY AUTOINCREMENT, provider_tx TEXT UNIQUE, user_id INTEGER, amount INTEGER, clawed INTEGER, shortfall INTEGER, created_at TEXT NOT NULL)",
   ];
   await db.batch(stmts.map((q) => db.prepare(q)));
-  // Integrity guards. Both are races we can lose money on: a game round claimed twice, and two
-  // payout requests on the same day each checked against the same balance.
-  for (const sql of [
-    "CREATE UNIQUE INDEX IF NOT EXISTS ledger_game_once ON ledger(ref) WHERE kind='game'",
-    "CREATE UNIQUE INDEX IF NOT EXISTS withdrawals_one_per_day ON withdrawals(user_id, day) WHERE day IS NOT NULL",
-    "CREATE UNIQUE INDEX IF NOT EXISTS withdrawals_public_ref ON withdrawals(public_ref) WHERE public_ref IS NOT NULL",
-  ]) {
-    try { await db.prepare(sql).run(); } catch (_) {}
-  }
   // lightweight migrations: add columns if the table predates them
   for (const sql of [
     "ALTER TABLE users ADD COLUMN referred_by INTEGER",
@@ -323,15 +314,18 @@ async function ensureSchema(db) {
   ]) {
     try { await db.prepare(sql).run(); } catch (_) { /* already exists */ }
   }
-  // The guards again, now that the columns they depend on exist. withdrawals.day is added by the
-  // migration above, so on a fresh database the first attempt silently failed and the one-payout-
-  // per-day rule had no backstop behind its check-then-insert.
+  // Integrity guards, once, after the columns they use exist: a game round claimed twice, two
+  // payouts on the same day, and two withdrawals sharing a public reference. They used to run
+  // before the ALTERs above and fail on a fresh database, and the empty catch hid it — the rule
+  // had no backstop behind its check-then-insert and nothing said so. Now they run in one place,
+  // in order, and a failure is written down instead of swallowed.
   for (const sql of [
     "CREATE UNIQUE INDEX IF NOT EXISTS ledger_game_once ON ledger(ref) WHERE kind='game'",
     "CREATE UNIQUE INDEX IF NOT EXISTS withdrawals_one_per_day ON withdrawals(user_id, day) WHERE day IS NOT NULL",
     "CREATE UNIQUE INDEX IF NOT EXISTS withdrawals_public_ref ON withdrawals(public_ref) WHERE public_ref IS NOT NULL",
   ]) {
-    try { await db.prepare(sql).run(); } catch (_) {}
+    try { await db.prepare(sql).run(); }
+    catch (e) { console.error("schema guard failed:", sql.slice(0, 90), e && e.message); }
   }
   globalThis.__mkSchemaV = SCHEMA_VERSION;
 }
