@@ -48,8 +48,9 @@
   function check() {
     tries++;
     fetch("/api/health", { cache: "no-store", credentials: "omit" })
-      .then(function (r) {
-        if (r.ok) {
+      .then(function (r) { return r.json(); })
+      .then(function (j) {
+        if (j && j.ok === true) {
           st.className = "status ok";
           st.textContent = "التسجيل رجع شغال — بنحوّلك دلوقتي…";
           setTimeout(function () { location.replace("/signup"); }, 800);
