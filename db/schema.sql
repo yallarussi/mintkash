@@ -46,6 +46,9 @@ CREATE INDEX IF NOT EXISTS ledger_user ON ledger(user_id);
 -- بتطلع من غيرهم — نفس عيب withdrawals_one_per_day اللي اتصلح في 2d65073.
 CREATE UNIQUE INDEX IF NOT EXISTS ledger_withdraw_once ON ledger(ref) WHERE kind='withdraw';
 CREATE UNIQUE INDEX IF NOT EXISTS ledger_game_once ON ledger(ref) WHERE kind='game';
+-- a referral pays once, for the inviter and the invitee, on the day the invitee takes their first
+-- payout. The index is what makes two admin clicks in the same second impossible to pay twice.
+CREATE UNIQUE INDEX IF NOT EXISTS ledger_referral_once ON ledger(ref) WHERE kind='referral';
 
 CREATE TABLE IF NOT EXISTS surveys(
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -127,7 +130,9 @@ CREATE TABLE IF NOT EXISTS tr_sessions(
 );
 CREATE INDEX IF NOT EXISTS tr_sessions_user ON tr_sessions(user_id);
 
--- one row per invited user, written when the invitee's first survey is confirmed
+-- one row per invited user, written when the invitee's first survey is confirmed. amount = 0 means the
+-- bonus was held (too many referrals from one network); credited_at NULL with amount > 0 means earned
+-- but not paid yet: it becomes money when the invitee takes their first payout.
 CREATE TABLE IF NOT EXISTS referrals(
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   referrer_id INTEGER NOT NULL,

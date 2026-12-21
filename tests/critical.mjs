@@ -378,9 +378,42 @@ async function main() {
   await sleep(300);
   const bAfter = await balance(b);
   const aAfterRef = await balance(a);
-  check("the invitee is paid the referral bonus", bAfter.available - bBefore.available === 120 * PIASTERS_PER_POINT + REFERRAL_POINTS * PIASTERS_PER_POINT,
+  // The bonus is earned on the first survey and paid on the invitee's first payout: until the invitee
+  // has been paid, nobody has proved they are a person with a wallet.
+  check("the invitee's first survey pays only the survey", bAfter.available - bBefore.available === 120 * PIASTERS_PER_POINT,
     `${bBefore.available} -> ${bAfter.available}`);
-  check("the inviter is paid too", aAfterRef.available - balAfterRev2 === REFERRAL_POINTS * PIASTERS_PER_POINT, `${balAfterRev2} -> ${aAfterRef.available}`);
+  check("the referral bonus is not paid yet", aAfterRef.available === balAfterRev2, `${balAfterRev2} -> ${aAfterRef.available}`);
+
+  // Now the invitee takes a first payout, and the bonus becomes money on both sides.
+  let bBal = await balance(b);
+  let bGuard = 0;
+  while (bBal.available < MIN_FIRST_WITHDRAW && bGuard < 6) {
+    await creditViaPostback(b.id, 2000);
+    bBal = await balance(b);
+    bGuard += 1;
+  }
+  const bReq = await req("POST", "/api/withdraw", {
+    form: true, jar: b.jar,
+    body: { amount: String(MIN_FIRST_WITHDRAW / 100), method: "instapay", wallet: `${b.phone}@instapay`, full_name: "Referral Invitee" },
+  });
+  const bList = await req("GET", "/api/v1/withdrawals", { jar: b.jar });
+  const bWid = bList.json && bList.json.requests && bList.json.requests[0] && bList.json.requests[0].id;
+  check("the invitee's first payout is accepted", bReq.status === 303 && String(bReq.location).includes("ok=1") && !!bWid, `${bReq.status} ${bReq.location}`);
+  if (ADMIN_TOKEN && bWid) {
+    const aBeforeReferral = await balance(a);
+    const bBeforePay = await balance(b);
+    await adminApprove(bWid, "GATE-REF-" + uniq());
+    const aAfterReferral = await balance(a);
+    const bAfterPay = await balance(b);
+    check("paying the invitee pays the inviter's referral bonus",
+      aAfterReferral.available - aBeforeReferral.available === REFERRAL_POINTS * PIASTERS_PER_POINT,
+      `${aBeforeReferral.available} -> ${aAfterReferral.available}`);
+    check("and the invitee gets their side too",
+      bAfterPay.total === bBeforePay.total - MIN_FIRST_WITHDRAW + REFERRAL_POINTS * PIASTERS_PER_POINT,
+      `${bBeforePay.total} -> ${bAfterPay.total}`);
+  } else {
+    check("the referral bonus pays on the invitee's first payout", false, "ADMIN_TOKEN is not set, so the invitee cannot be paid");
+  }
 
   section("withdrawal validation");
   // one wallet address belongs to one account forever, so every run needs its own
@@ -590,13 +623,14 @@ async function main() {
   }
 
   section("ban event");
+  const bAfterPayBal = (await balance(b)).available;
   const banUrl = signed(trUrl("/api/theoremreach/events", { enc_salt: "ban-" + uniq() }));
   const ban = await req("POST", banUrl.replace(BASE, ""), { body: { data: { event_type: "ban", user_id: b.id, ban_reason: "test" } } });
   check("ban is accepted", ban.status === 200 && ban.json && ban.json.handled === "ban", JSON.stringify(ban.json) + sigHint(ban));
   const bannedCredit = await creditViaPostback(b.id, 500);
   check("a banned account is not credited", bannedCredit.json && bannedCredit.json.status !== "credited", JSON.stringify(bannedCredit.json));
-  const bBal = await balance(b);
-  check("and its balance did not move", bBal.available === bAfter.available, `${bAfter.available} -> ${bBal.available}`);
+  const bFinal = await balance(b);
+  check("and its balance did not move", bFinal.available === bAfterPayBal, `${bAfterPayBal} -> ${bFinal.available}`);
   const bannedWithdraw = await req("POST", "/api/withdraw", {
     form: true, jar: b.jar,
     body: { amount: "50", method: "instapay", wallet: `t-${uniq()}@instapay`, full_name: "Banned User" },

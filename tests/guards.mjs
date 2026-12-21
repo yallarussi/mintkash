@@ -167,15 +167,42 @@ const credit = (h, userId, points) =>
 
   for (const r of referees) await credit(h, r.id, 100);
 
-  const credited = h.one("SELECT COUNT(*) AS c FROM referrals WHERE credited_at IS NOT NULL");
-  const held = h.one("SELECT COUNT(*) AS c FROM referrals WHERE credited_at IS NULL");
-  check("only the network ceiling pays out", credited.c === cap, `credited ${credited.c}, cap ${cap}`);
+  const earned = h.one("SELECT COUNT(*) AS c FROM referrals WHERE amount > 0");
+  const held = h.one("SELECT COUNT(*) AS c FROM referrals WHERE amount = 0");
+  check("only the network ceiling earns", earned.c === cap, `earned ${earned.c}, cap ${cap}`);
   check("the rest are held, not silently dropped", held.c === 5, `held ${held.c}`);
   const heldEvent = h.one("SELECT meta FROM events WHERE name='referral_held' ORDER BY id DESC LIMIT 1");
   check("the hold is recorded with the network and the count", !!heldEvent && /41\.65\.77\.77/.test(heldEvent.meta || ""), heldEvent && heldEvent.meta);
 
   const paidReferralRows = h.one("SELECT COUNT(*) AS c FROM ledger WHERE kind='referral'");
-  check("no money moved for a held referral", paidReferralRows.c === cap * 2, `ledger referral rows ${paidReferralRows.c}`);
+  check("an earned referral is not money yet", paidReferralRows.c === 0, `ledger referral rows ${paidReferralRows.c}`);
+  const unpaid = h.one("SELECT COUNT(*) AS c FROM referrals WHERE amount > 0 AND credited_at IS NULL");
+  check("and it waits, recorded, for the invitee's first payout", unpaid.c === cap, `waiting ${unpaid.c}`);
+
+  // The invitee takes their first payout: that is when the bonus becomes money, for both sides.
+  const invitee = referees[0];
+  const inviter = inviters[0];
+  await credit(h, invitee.id, 25000);
+  const req = await h.call("/api/withdraw", {
+    method: "POST", jar: invitee.jar,
+    form: { amount: "50", method: "instapay", wallet: `${invitee.phone}@instapay`, full_name: "Referral Invitee" },
+  });
+  check("the invitee's first payout is accepted", req.status === 303 && /ok=1/.test(req.location || ""), `${req.status} ${req.location}`);
+  const wRow = h.one("SELECT * FROM withdrawals WHERE user_id=? ORDER BY id DESC LIMIT 1", invitee.id);
+  const invBefore = h.one("SELECT COALESCE(SUM(delta),0) AS b FROM ledger WHERE user_id=?", inviter.id).b;
+  await h.call("/admin", { method: "POST", headers: { "x-admin-token": h.env.ADMIN_TOKEN }, form: { action: "approve", id: String(wRow.id) } });
+  const balBeforePay = h.one("SELECT COALESCE(SUM(delta),0) AS b FROM ledger WHERE user_id=?", inviter.id).b;
+  check("approving the payout still pays no referral", balBeforePay === invBefore, `${invBefore} -> ${balBeforePay}`);
+  await h.call("/admin", { method: "POST", headers: { "x-admin-token": h.env.ADMIN_TOKEN }, form: { action: "pay", id: String(wRow.id), paid_ref: "TRX-REF-" + uniq() } });
+  const invAfter = h.one("SELECT COALESCE(SUM(delta),0) AS b FROM ledger WHERE user_id=?", inviter.id).b;
+  check("paying the invitee pays the inviter's bonus", invAfter - invBefore === 250 * 3, `${invBefore} -> ${invAfter}`);
+  const refRow = h.one("SELECT credited_at FROM referrals WHERE referee_id=?", invitee.id);
+  check("and the referral row is marked paid", !!refRow && !!refRow.credited_at, JSON.stringify(refRow));
+
+  // Paying again must not pay the referral twice.
+  await h.call("/admin", { method: "POST", headers: { "x-admin-token": h.env.ADMIN_TOKEN }, form: { action: "pay", id: String(wRow.id), paid_ref: "TRX-REF2-" + uniq() } });
+  const invAfter2 = h.one("SELECT COALESCE(SUM(delta),0) AS b FROM ledger WHERE user_id=?", inviter.id).b;
+  check("a second pay click pays no second bonus", invAfter2 === invAfter, `${invAfter} -> ${invAfter2}`);
 
   const admin = await h.call("/admin", { headers: { "x-admin-token": h.env.ADMIN_TOKEN } });
   check("the admin panel groups the network so the pattern is visible", admin.text.includes("41.65.77.77"), "network missing from the panel");

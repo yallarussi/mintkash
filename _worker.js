@@ -269,7 +269,7 @@ function arDate(iso, lang = "ar") {
 // ---------------------------------------------------------------- schema
 // المخطط بيتظبط مرة واحدة لكل isolate، مش ٢٢ استعلام في كل طلب.
 // غيّر SCHEMA_VERSION لما تضيف مايغريشن جديد.
-const SCHEMA_VERSION = 5;
+const SCHEMA_VERSION = 6;
 
 async function ensureSchema(db) {
   if (globalThis.__mkSchemaV === SCHEMA_VERSION) return;
@@ -288,6 +288,7 @@ async function ensureSchema(db) {
     // A paid payout writes exactly one ledger row. The index is what makes a double click in /admin
     // impossible to turn into a double debit, whatever the human types in the reference field.
     "CREATE UNIQUE INDEX IF NOT EXISTS ledger_withdraw_once ON ledger(ref) WHERE kind='withdraw'",
+    "CREATE UNIQUE INDEX IF NOT EXISTS ledger_referral_once ON ledger(ref) WHERE kind='referral'",
     "CREATE TABLE IF NOT EXISTS daily_claims(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, claim_day TEXT NOT NULL, amount INTEGER NOT NULL, created_at TEXT NOT NULL, UNIQUE(user_id, claim_day))",
     "CREATE TABLE IF NOT EXISTS push_runs(day TEXT PRIMARY KEY, created_at TEXT NOT NULL)",
     "CREATE TABLE IF NOT EXISTS push_subs(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, endpoint TEXT UNIQUE NOT NULL, p256dh TEXT NOT NULL, auth TEXT NOT NULL, created_at TEXT NOT NULL)",
@@ -339,6 +340,7 @@ async function ensureSchema(db) {
   // in order, and a failure is written down instead of swallowed.
   for (const sql of [
     "CREATE UNIQUE INDEX IF NOT EXISTS ledger_game_once ON ledger(ref) WHERE kind='game'",
+    "CREATE UNIQUE INDEX IF NOT EXISTS ledger_referral_once ON ledger(ref) WHERE kind='referral'",
     "CREATE UNIQUE INDEX IF NOT EXISTS withdrawals_one_per_day ON withdrawals(user_id, day) WHERE day IS NOT NULL",
     "CREATE UNIQUE INDEX IF NOT EXISTS withdrawals_public_ref ON withdrawals(public_ref) WHERE public_ref IS NOT NULL",
   ]) {
@@ -1839,6 +1841,8 @@ async function handleAdmin(env, request, url) {
       ]);
       const after = await env.DB.prepare("SELECT status FROM withdrawals WHERE id=?").bind(id).first();
       if (after && after.status === "paid") {
+        // The invitee's first real payout is what turns their referral bonus into money.
+        await payReferralsForReferee(env, w.user_id);
         await record("paid", paidRef);
         await notify(env, w.user_id, {
           kind: "withdraw",
@@ -2302,8 +2306,8 @@ function invitePage(u, stats, lang = "ar") {
   <div class="card">
     <h2 style="font-size:19px;margin-bottom:6px">${L(lang, "ادعو صديق، وخدوا الاتنين نقاط", "Invite a friend, you both get points")}</h2>
     <p class="muted">${L(lang,
-      `لما صاحبك يسجّل بكودك ويكمّل أول استبيان حقيقي، إنت وهو بتاخدوا ${num(REFERRAL_POINTS)} نقطة لكل واحد. التسجيل لوحده مش بيدّي حاجة.`,
-      `When your friend signs up with your code and completes their first real survey, you both get ${REFERRAL_POINTS} points. Signing up alone earns nothing.`)}</p>
+      `لما صاحبك يسجّل بكودك ويكمّل أول استبيان حقيقي، المكافأة بتبقى مستحقة لك ولكم ${num(REFERRAL_POINTS)} نقطة لكل واحد — وبتوصلك لما هو يقبض أول سحب. التسجيل لوحده مش بيدّي حاجة، والمكافأة مش بتتحول لنقاط قبل أول سحب ليه.`,
+      `When your friend signs up with your code and completes their first real survey, the reward is earned: ${REFERRAL_POINTS} points each. It reaches your balance when they take their first payout. Signing up alone earns nothing.`)}</p>
     <label>${L(lang, "كودك", "Your code")}</label>
     <div class="copy"><input value="${code}" readonly dir="ltr" id="code">
       <button type="button" onclick="navigator.clipboard.writeText(document.getElementById('code').value);this.textContent='${L(lang, "تم", "Copied")}'">${L(lang, "انسخ", "Copy")}</button></div>
@@ -2322,7 +2326,7 @@ function invitePage(u, stats, lang = "ar") {
     <div class="steps">
       <div class="step"><span>1</span><span>${L(lang, "ابعت الكود أو اللينك لصاحبك.", "Send your code or link to a friend.")}</span></div>
       <div class="step"><span>2</span><span>${L(lang, "هو بيسجّل ويستلم كوده على الإيميل.", "They sign up and confirm their email.")}</span></div>
-      <div class="step"><span>3</span><span>${L(lang, "لما يكمّل أول استبيان وتتأكد النقاط، إنت وهو بتاخدوا المكافأة.", "When their first survey is confirmed, you both get the reward.")}</span></div>
+      <div class="step"><span>3</span><span>${L(lang, "لما يكمّل أول استبيان، المكافأة تبقى مستحقة. بتتحوّل لنقاط لما هو يقبض أول سحب.", "When their first survey is confirmed, the reward is earned. It becomes points when they take their first payout.")}</span></div>
     </div>
   </div>`, "", lang);
 }
@@ -2602,19 +2606,19 @@ async function creditReferralIfFirst(env, refereeId) {
     if (already) return;
     const since = new Date(Date.now() - 30 * 86400_000).toISOString();
     const recent = await env.DB.prepare(
-      "SELECT COUNT(*) AS c FROM referrals WHERE referrer_id=? AND credited_at >= ?"
+      "SELECT COUNT(*) AS c FROM referrals WHERE referrer_id=? AND created_at >= ? AND amount > 0"
     ).bind(u.referred_by, since).first();
     if ((recent.c || 0) >= REFERRAL_MONTHLY_CAP) return;
-    // A flag nobody counts is not a guard. Twenty referrals credited from one network in a day is
-    // past any household, and each of them looks ordinary on its own. The bonus is held (both
-    // sides, no money), the row is kept unpaid so it is visible, and the panel groups the networks.
+    // A flag nobody counts is not a guard. Twenty referrals from one network in a day is past any
+    // household, and each of them looks ordinary on its own. The bonus is held (no money, no row
+    // that can be paid), the row is kept so it stays visible, and the panel groups the networks.
     const lim = limits(env);
     const referee = await env.DB.prepare("SELECT signup_ip FROM users WHERE id=?").bind(refereeId).first();
     const netIp = referee && referee.signup_ip ? referee.signup_ip : null;
     if (netIp) {
       const dayAgo = new Date(Date.now() - 86400_000).toISOString();
       const fromNet = await env.DB.prepare(
-        "SELECT COUNT(*) AS c FROM referrals r JOIN users u2 ON u2.id=r.referee_id WHERE u2.signup_ip=? AND r.credited_at >= ?"
+        "SELECT COUNT(*) AS c FROM referrals r JOIN users u2 ON u2.id=r.referee_id WHERE u2.signup_ip=? AND r.created_at >= ? AND r.amount > 0"
       ).bind(netIp, dayAgo).first();
       if ((fromNet && fromNet.c ? fromNet.c : 0) >= lim.referral.perNetworkPerDay) {
         await env.DB.prepare(
@@ -2626,19 +2630,60 @@ async function creditReferralIfFirst(env, refereeId) {
         return;
       }
     }
-    const amount = ptsToPiasters(REFERRAL_POINTS);
-    await env.DB.batch([
-      env.DB.prepare("INSERT OR IGNORE INTO referrals(referrer_id,referee_id,created_at,credited_at,amount) VALUES(?,?,?,?,?)")
-        .bind(u.referred_by, refereeId, nowIso(), nowIso(), amount),
-      env.DB.prepare("INSERT INTO ledger(user_id,delta,kind,ref,created_at) VALUES(?,?,?,?,?)")
-        .bind(u.referred_by, amount, "referral", `ref:${refereeId}`, nowIso()),
-      env.DB.prepare("INSERT INTO ledger(user_id,delta,kind,ref,created_at) VALUES(?,?,?,?,?)")
-        .bind(refereeId, amount, "referral", `refby:${u.referred_by}`, nowIso()),
-    ]);
-    await logEvent(env, refereeId, "referral_credited", { referrer: u.referred_by, amount });
-    await notify(env, u.referred_by, { kind: "account", title: "مكافأة إحالة", body: `صاحبك كمّل أول استبيان: +${REFERRAL_POINTS} نقطة لك.`, href: "/invite" });
+    // Earned here, paid later. The bonus becomes money when the invitee takes their own first payout:
+    // until then nobody has proved they are a person with a wallet, and a farm of invented numbers
+    // costs nothing to build. The row is written now (credited_at NULL) so it is visible and capped;
+    // payReferralsForReferee turns it into two ledger rows on the day the invitee is paid.
+    await env.DB.prepare(
+      "INSERT OR IGNORE INTO referrals(referrer_id,referee_id,created_at,credited_at,amount) VALUES(?,?,?,NULL,?)"
+    ).bind(u.referred_by, refereeId, nowIso(), ptsToPiasters(REFERRAL_POINTS)).run();
+    await logEvent(env, refereeId, "referral_earned", { referrer: u.referred_by, amount: ptsToPiasters(REFERRAL_POINTS) });
+    await notify(env, u.referred_by, {
+      kind: "account",
+      title: "مكافأة إحالة بقت مستحقة",
+      body: `صاحبك كمّل أول استبيان. مكافأتك (${REFERRAL_POINTS} نقطة) بتوصل لما هو يقبض أول سحب.`,
+      href: "/invite",
+    });
   } catch (err) {
     await logEvent(env, refereeId, "referral_error", { error: String((err && err.message) || err) });
+  }
+}
+
+// The invitee has just been paid for the first time. That is the moment the referral becomes money:
+// one real person with one real wallet has been proved, and the bonus stops being a promise.
+async function payReferralsForReferee(env, refereeId) {
+  try {
+    const rows = await env.DB.prepare(
+      "SELECT * FROM referrals WHERE referee_id=? AND credited_at IS NULL AND amount > 0"
+    ).bind(refereeId).all();
+    for (const r of (rows.results || [])) {
+      const amount = Number(r.amount || 0);
+      if (!amount) continue;
+      const now = nowIso();
+      // The update is the lock: only the caller that flips credited_at from NULL writes the ledger,
+      // so two admin clicks in the same second cannot pay a referral twice.
+      const flip = await env.DB.prepare(
+        "UPDATE referrals SET credited_at=? WHERE id=? AND credited_at IS NULL"
+      ).bind(now, r.id).run();
+      if (!flip.meta || flip.meta.changes !== 1) continue;
+      await env.DB.batch([
+        env.DB.prepare("INSERT INTO ledger(user_id,delta,kind,ref,created_at) VALUES(?,?,?,?,?)")
+          .bind(r.referrer_id, amount, "referral", `ref:${refereeId}`, now),
+        env.DB.prepare("INSERT INTO ledger(user_id,delta,kind,ref,created_at) VALUES(?,?,?,?,?)")
+          .bind(refereeId, amount, "referral", `refby:${r.referrer_id}`, now),
+      ]);
+      await logEvent(env, refereeId, "referral_paid", { referrer: r.referrer_id, amount });
+      await notify(env, r.referrer_id, {
+        kind: "account", title: "مكافأة إحالة وصلت",
+        body: `صاحبك قبض أول سحب: +${REFERRAL_POINTS} نقطة لك.`, href: "/invite",
+      });
+      await notify(env, refereeId, {
+        kind: "account", title: "مكافأة الإحالة وصلت",
+        body: `+${REFERRAL_POINTS} نقطة من الإحالة، بعد أول سحب ليك.`, href: "/invite",
+      });
+    }
+  } catch (err) {
+    await logEvent(env, refereeId, "referral_pay_error", { error: String((err && err.message) || err) });
   }
 }
 
