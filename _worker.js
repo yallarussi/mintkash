@@ -2539,7 +2539,10 @@ export default {
       // richer event and are excluded so nothing is counted twice.
       if (res && res.status >= 400) {
         const p = new URL(request.url).pathname;
-        if (p.startsWith("/api/") && !p.startsWith("/api/theoremreach/")) {
+        const apiError = p.startsWith("/api/") && !p.startsWith("/api/theoremreach/");
+        // A 5xx on any path is recorded, not just API paths: a page that answers 500 is a person
+        // looking at a broken site, and until now it left no trace at all unless it was thrown.
+        if (apiError || res.status >= 500) {
           ctx.waitUntil(logEvent(env, null, "http_error", { path: p, status: res.status, method: request.method }));
         }
       }

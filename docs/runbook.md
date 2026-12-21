@@ -380,6 +380,25 @@ What it enforces:
 The commit in `/api/health` is Cloudflare's own `CF_PAGES_COMMIT_SHA` for the deployment, so it is
 evidence, not a label the script writes. `./deploy.sh status` shows both sides.
 
+### A static asset that changes needs a new version number
+
+`/assets/*` is served `public, max-age=31536000, immutable`. A page that asks for the old hash gets the
+old bytes for a year, so a change to `site.css` or `join.js` that nobody re-stamps ships nothing at all -
+the file on disk is new, the edge serves the old one, and every local check passes. This happened twice
+in one night.
+
+The rule: **the `?v=` on every asset reference is the md5 of the file it points at.** Two things enforce
+it and one command fixes it:
+
+```bash
+node scripts/stamp-assets.mjs site           # rewrite every ?v= from the files
+node scripts/stamp-assets.mjs site --check   # exit 1 if anything is stale
+```
+
+`verify-artifact.mjs` fails the deploy on the check `every ?v= is the hash of the file it points at`, so a
+stale stamp cannot reach production. Never edit a hash by hand without the file, and never edit the file
+without re-stamping - that is how a change becomes invisible.
+
 ### The first request after a deploy can 500 once
 
 On 2026-12-21 the production smoke failed on `/game/reaction.html` returning 500 on the first request
