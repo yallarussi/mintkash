@@ -327,6 +327,36 @@ if [ "${1:-deploy}" = "--skip-tests" ] && [ -z "${SKIP_REASON:-}" ]; then
   exit 2
 fi
 
+# --skip-tests is allowed only when the change cannot touch money. The test is on the diff, not on the
+# person: every route lives in _worker.js, so a file-level rule cannot tell a copy edit from a ledger
+# edit. If a changed line touches signing, callbacks, credit, withdrawals or limits, a missing suite
+# is a hard failure and not a warning.
+MONEY_FILES='^db/schema\.sql$|^db/migrations/|^ops/src/index\.js$'
+MONEY_TOKENS='hmac|signature|verifySig|postback|callback|credit|debit|withdraw|payout|ledger|balance|limit|amount|TR_SECRET|ADMIN_TOKEN|TR_API_KEY'
+if [ "${1:-deploy}" = "--skip-tests" ]; then
+  MONEY_BASE=""
+  if [ -f deployed.json ]; then
+    C=$(jq -r '.commit // empty' deployed.json 2>/dev/null)
+    if [ -n "$C" ] && git rev-parse --verify --quiet "$C^{commit}" >/dev/null 2>&1; then MONEY_BASE="$C"; fi
+  fi
+  if [ -z "$MONEY_BASE" ]; then MONEY_BASE=$(git rev-parse --verify --quiet 'HEAD~1' 2>/dev/null || true); fi
+  if [ -z "$MONEY_BASE" ]; then
+    red "--skip-tests refused: cannot work out what changed (no deployed commit, no parent). Nothing was deployed."
+    exit 2
+  fi
+  MONEY_HIT=$(git diff -U0 "$MONEY_BASE..HEAD" -- . | grep -E '^[+-][^+-]' | grep -E "$MONEY_TOKENS" | head -5)
+  MONEY_FILE_HIT=$(git diff --name-only "$MONEY_BASE..HEAD" | grep -E "$MONEY_FILES" | head -5)
+  if [ -n "$MONEY_HIT" ] || [ -n "$MONEY_FILE_HIT" ]; then
+    red "--skip-tests refused: this change touches money since $MONEY_BASE."
+    if [ -n "$MONEY_FILE_HIT" ]; then red "  files:"; echo "$MONEY_FILE_HIT" | sed 's/^/    /'; fi
+    if [ -n "$MONEY_HIT" ]; then red "  changed lines:"; echo "$MONEY_HIT" | sed 's/^/    /'; fi
+    red "A missing suite on money code is a failure, not a warning. Export the staging values and run without --skip-tests."
+    red "Nothing was deployed."
+    exit 2
+  fi
+  green "--skip-tests allowed: nothing since $MONEY_BASE touches a money path"
+fi
+
 # A .dev.vars in the directory would be uploaded as a public asset. Never ship it.
 if [ -f .dev.vars ]; then
   red "Refusing to deploy: .dev.vars is in this directory and Pages would publish it as a public file,"
