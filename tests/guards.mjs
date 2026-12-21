@@ -209,6 +209,31 @@ const credit = (h, userId, points) =>
   h.close();
 }
 
+// ------------------------------------------------------------------ 2b2. a failed code says why
+{
+  section("the code screen: a wrong or spent code says what happened, it does not come back empty");
+  const h = makeEnv();
+  const a = await newUser(h, "code");
+
+  const again = await h.call("/api/verify", { method: "POST", form: { email: a.email, code: a.code, lang: "ar" } });
+  check("a code that was already used says the account is confirmed", /متأكد|already been used/.test(again.text), again.text.slice(0, 120));
+  check("and offers the way into the account", /href="\/app"/.test(again.text), "no link to /app");
+
+  const wrong = await h.call("/api/verify", { method: "POST", form: { email: a.email, code: "000000", lang: "ar" } });
+  // The account is verified already, so a wrong code still lands on the "already used" path only if
+  // no unused row exists; a fresh signup creates one, which is what a second attempt looks like.
+  check("a wrong code is answered with words, not a blank form", /مش صح|not right|متأكد|used/.test(wrong.text), wrong.text.slice(0, 120));
+
+  // An account that has NOT confirmed yet: sign up, do not verify, then type a wrong code.
+  const email = `unconfirmed-${uniq()}@mintkash.test`;
+  const up = await h.call("/api/signup", { method: "POST", form: { email, phone: "010" + rnd(8), "cf-turnstile-response": "" } });
+  check("the unconfirmed account got its code", /وضع التطوير|Dev mode/.test(up.text), up.text.slice(0, 100));
+  const bad = await h.call("/api/verify", { method: "POST", form: { email, code: "111111", lang: "ar" } });
+  check("a wrong code on an unconfirmed account names the attempts left", /فاضل|attempt\(s\) left/.test(bad.text), bad.text.slice(0, 140));
+  check("and it does not show the empty form again", !/name="code"/.test(bad.text), "form shown again");
+  h.close();
+}
+
 // ------------------------------------------------------------------ 2c. the address is an inbox
 {
   section("email aliases: one inbox is one account");

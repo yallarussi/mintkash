@@ -847,6 +847,18 @@ function maskEmail(email) {
   return s.slice(0, 1) + "***" + s.slice(at);
 }
 
+// A code screen that comes back empty after a submit is a screen that tells the person nothing: they
+// assume they typed it wrong, type it again, and burn the code on 400s. Every failure says what
+// happened and what to do next.
+function verifyNotice(lang, ar, en, href = "/signup", labelAr = "رجوع للتسجيل", labelEn = "Back to sign-up") {
+  return shell(L(lang, "تأكيد الكود · MintKash", "Confirm code · MintKash"), `
+  <div class="card">
+    <h2 style="font-size:19px;margin-bottom:8px">${L(lang, "الكود", "The code")}</h2>
+    <p class="muted">${L(lang, ar, en)}</p>
+    <p style="margin-top:14px"><a href="${href}" style="display:inline-block;background:var(--mint-deep);color:#fff;padding:12px 18px;border-radius:12px;text-decoration:none;font-weight:800">${L(lang, labelAr, labelEn)}</a></p>
+  </div>`, "", lang);
+}
+
 function verifyPage(email, devCode = "", lang = "ar", postEmail = email) {
   return shell(L(lang, "تأكيد الكود · MintKash", "Confirm code · MintKash"), `
   <div class="card">
@@ -1493,17 +1505,34 @@ async function handleVerify(env, request, lang = "ar") {
   const code = String(form.get("code") || "").trim();
   if (String(form.get("lang") || "") === "en") lang = "en";
   const u = await env.DB.prepare("SELECT * FROM users WHERE email=? OR email=?").bind(email, emailRaw).first();
-  if (!u) return html(signupPage(L(lang, "الحساب مش موجود.", "No such account."), env.TURNSTILE_SITE_KEY, false, lang), 404);
+  if (!u) return html(verifyNotice(lang, "مفيش حساب بالعنوان ده. ابدأ التسجيل من الأول.",
+    "No account with that address. Start again from sign-up."), 404);
 
   const row = await env.DB.prepare(
     "SELECT * FROM email_codes WHERE user_id=? AND used=0 ORDER BY id DESC LIMIT 1"
   ).bind(u.id).first();
-  if (!row || new Date(row.expires_at) < new Date()) return html(verifyPage(email, "", lang), 400);
+  if (!row) {
+    // Already confirmed and the code is spent: send them to the account, not back into the form.
+    if (Number(u.email_verified) === 1) {
+      return html(verifyNotice(lang, "الكود ده اتستخدم خلاص وحسابك متأكد. افتح حسابك من هنا.",
+        "That code has already been used and your account is confirmed. Open your account.",
+        "/app", "افتح حسابي", "Open my account"), 200);
+    }
+    return html(verifyNotice(lang, "مفيش كود صالح للحساب ده. اطلب كود جديد من صفحة التسجيل.",
+      "There is no valid code for this account. Request a new one from the sign-up page."), 400);
+  }
+  if (new Date(row.expires_at) < new Date()) {
+    return html(verifyNotice(lang, "الكود ده انتهت صلاحيته (١٥ دقيقة). اطلب كود جديد من صفحة التسجيل.",
+      "That code has expired (15 minutes). Request a new one from the sign-up page."), 400);
+  }
   // per-account cap: 10 failed attempts in the last hour
   const fails = await env.DB.prepare(
     "SELECT COUNT(*) AS c FROM events WHERE user_id=? AND name='verify_fail' AND created_at >= ?"
   ).bind(u.id, new Date(Date.now() - 3600000).toISOString()).first();
-  if ((fails && fails.c ? fails.c : 0) >= 10) return html(verifyPage(email, "", lang), 429);
+  if ((fails && fails.c ? fails.c : 0) >= 10) {
+    return html(verifyNotice(lang, "محاولات كتير غلط. استنى شوية وبعدين اطلب كود جديد.",
+      "Too many wrong attempts. Wait a little, then request a new code."), 429);
+  }
 
   if (row.code_hash !== (await sha256Hex(code))) {
     // per-code cap: five wrong tries burn the code
@@ -1514,7 +1543,12 @@ async function handleVerify(env, request, lang = "ar") {
       await env.DB.prepare("UPDATE email_codes SET attempts=? WHERE id=?").bind(attempts, row.id).run();
     }
     await logEvent(env, u.id, "verify_fail", { attempts });
-    return html(verifyPage(email, "", lang), 400);
+    if (attempts >= 5) {
+      return html(verifyNotice(lang, "الكود ده اتقفل بعد ٥ محاولات غلط. اطلب كود جديد من صفحة التسجيل.",
+        "That code was closed after five wrong attempts. Request a new one from the sign-up page."), 400);
+    }
+    return html(verifyNotice(lang, `الكود مش صح. فاضل ${5 - attempts} محاولة قبل ما الكود يتقفل.`,
+      `That code is not right. ${5 - attempts} attempt(s) left before it closes.`), 400);
   }
 
   await env.DB.batch([
