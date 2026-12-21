@@ -384,7 +384,8 @@ async function main() {
 
   section("withdrawal validation");
   // one wallet address belongs to one account forever, so every run needs its own
-  const WALLET = `t-${uniq()}@instapay`;
+  // The first payout must land on the number the account signed up with, so the test uses it too.
+  const WALLET = `${a.phone}@instapay`;
   let bal = await balance(a);
   let guard = 0;
   // 150 EGP or more, not 50: after a 50 EGP payout the next minimum is 100 EGP, so a second request can
@@ -503,8 +504,8 @@ async function main() {
   }
   check("the racing account is funded", parBal.available >= 12000, `available ${parBal.available}`);
   const race = await Promise.all([
-    req("POST", "/api/withdraw", { form: true, jar: par.jar, body: { amount: "50", method: "instapay", wallet: `r1-${uniq()}@instapay`, full_name: "Race Test One" } }),
-    req("POST", "/api/withdraw", { form: true, jar: par.jar, body: { amount: "50", method: "instapay", wallet: `r2-${uniq()}@instapay`, full_name: "Race Test Two" } }),
+    req("POST", "/api/withdraw", { form: true, jar: par.jar, body: { amount: "50", method: "instapay", wallet: `${par.phone}@instapay`, full_name: "Race Test One" } }),
+    req("POST", "/api/withdraw", { form: true, jar: par.jar, body: { amount: "50", method: "instapay", wallet: `${par.phone}2@instapay`, full_name: "Race Test Two" } }),
   ]);
   const okCount = race.filter((r) => r.status === 303 && String(r.location).includes("ok=1")).length;
   const parList = await req("GET", "/api/v1/withdrawals", { jar: par.jar });
@@ -536,7 +537,7 @@ async function main() {
   check("and it is above the cap", capBal.available > MONTHLY_CAP_PIASTERS, `available ${capBal.available}`);
   const overCap = await req("POST", "/api/withdraw", {
     form: true, jar: capU.jar,
-    body: { amount: String(Math.floor(MONTHLY_CAP_PIASTERS / 100) + 1), method: "instapay", wallet: `t-${uniq()}@instapay`, full_name: "Cap Test User" },
+    body: { amount: String(Math.floor(MONTHLY_CAP_PIASTERS / 100) + 1), method: "instapay", wallet: `${capU.phone}@instapay`, full_name: "Cap Test User" },
   });
   const capMsg = decodeURIComponent(String(overCap.location || ""));
   check("a request above the monthly cap is refused for that reason",
@@ -549,7 +550,7 @@ async function main() {
   check("the account is funded", fCredit.json && fCredit.json.status === "credited", JSON.stringify(fCredit.json).slice(0, 140));
   const fReq = await req("POST", "/api/withdraw", {
     form: true, jar: f.jar,
-    body: { amount: String(MIN_FIRST_WITHDRAW / 100), method: "instapay", wallet: `t-${uniq()}@instapay`, full_name: "Flag Test User" },
+    body: { amount: String(MIN_FIRST_WITHDRAW / 100), method: "instapay", wallet: `${f.phone}@instapay`, full_name: "Flag Test User" },
   });
   const fList = await req("GET", "/api/v1/withdrawals", { jar: f.jar });
   const fWid = fList.json && fList.json.requests && fList.json.requests[0] && fList.json.requests[0].id;

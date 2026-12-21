@@ -1642,6 +1642,25 @@ async function handleWithdraw(env, request, userId, lang = "ar") {
   if (method === "instapay" && wallet.replace(/\s/g, "").length < 6)
     return back(L(lang, "اكتب عنوان إنستاباي صح (مثال: name@instapay).", "Enter a valid InstaPay address (for example name@instapay)."));
 
+  // The first payout has to land on a wallet on the number the account signed up with. Without this,
+  // a farm of invented phone numbers can collect referral bonuses and pour every one of them into a
+  // single wallet; with it, every account that takes money is backed by a wallet someone actually
+  // holds. It costs nothing, it applies to the first payout only, and after that the person is free
+  // to use another wallet of their own.
+  if ((stats.withdrawals || 0) === 0) {
+    const walletDigits = wallet.replace(/[^0-9]/g, "");
+    const accountPhone = String(u.phone || "").replace(/[^0-9]/g, "");
+    const matches = method === "vodafone"
+      ? walletDigits === accountPhone
+      : walletDigits.includes(accountPhone);
+    if (!accountPhone || !matches) {
+      await logEvent(env, userId, "withdraw_refused", { reason: "first_wallet_mismatch", method, amount });
+      return back(L(lang,
+        `أول سحبة لازم تكون على رقم حسابك (${accountPhone}). بعد أول سحبة تقدر تستخدم محفظة تانية.`,
+        `Your first payout must go to the number on your account (${accountPhone}). After the first payout you can use another wallet.`));
+    }
+  }
+
   // One payout per user per day. Checked BEFORE the minimum, because the minimum doubles after the
   // first payout: a second request the same day would otherwise be refused with "your minimum is
   // 100 EGP" when the real reason is that today's payout is already in. A refusal has to name the
@@ -1964,13 +1983,13 @@ async function handleAdmin(env, request, url) {
       <div class="row"><span>إجمالي المدفوع</span><b>${egp(counts.paid_sum)} جنيه</b></div>
       <div class="row"><span>نقاط مفتوحة على المنصة</span><b>${num(pts(counts.outstanding))} نقطة (${egp(counts.outstanding)} جنيه)</b></div>
     </div>
+    <h2 style="font-size:18px;margin:16px 0 10px">شبكات فيها إحالات (٧ أيام)</h2>
+    <div class="card">${netList}</div>
     <h2 style="font-size:18px;margin:16px 0 10px">مراجعة السحب</h2>${reviewList}
     <h2 style="font-size:18px;margin:16px 0 10px">اتوافق عليه — مستني التحويل</h2>${approvedList}
     <h2 style="font-size:18px;margin:16px 0 10px">طلبات مستنية تحويل</h2>${plainList}
     <h2 style="font-size:18px;margin:16px 0 10px">آخر مدفوعات</h2>
     <div class="card">${paidList}</div>
-    <h2 style="font-size:18px;margin:16px 0 10px">شبكات فيها إحالات (٧ أيام)</h2>
-    <div class="card">${netList}</div>
     <h2 style="font-size:18px;margin:16px 0 10px">رفض مسجل (تسجيل / إحالة / إثبات)</h2>
     <div class="card">${refusedList}</div>`));
 }
@@ -2097,6 +2116,9 @@ function withdrawPage(stats, list, msg = "", ok = false, lang = "ar") {
         <option value="vodafone">${L(lang, "فودافون كاش", "Vodafone Cash")}</option>
       </select>
       <label>${L(lang, "رقم المحفظة أو عنوان إنستاباي", "Wallet number or InstaPay address")}</label>
+      ${count === 0 ? `<p class="muted" style="font-size:12.5px;margin:-4px 0 8px">${L(lang,
+        `أول سحبة بتتحوّل على رقم حسابك (${u.phone}). بعد كده تقدر تستخدم محفظة تانية.`,
+        `Your first payout goes to the number on your account (${u.phone}). After that you can use another wallet.`)}</p>` : ""}
       <input name="wallet" required dir="ltr" placeholder="01xxxxxxxxx" autocomplete="off" ${canRequest ? "" : "disabled"}>
       <label>${L(lang, "الاسم بالكامل زي ما هو على الحساب", "Full name as registered on that account")}</label>
       <input name="full_name" required placeholder="${L(lang, "الاسم الثلاثي", "Full name")}" ${canRequest ? "" : "disabled"}>
@@ -3152,12 +3174,14 @@ async function handle(request, env, ctx) {
     if (!userId) return new Response(null, { status: 303, headers: { Location: "/signup" } });
     await ensureSchema(env.DB);
     const stats = await userStats(env, userId);
+    const me = await env.DB.prepare("SELECT phone FROM users WHERE id=?").bind(userId).first();
     const bal = await balanceData(env, userId);
     const list = await env.DB.prepare("SELECT * FROM withdrawals WHERE user_id=? ORDER BY id DESC LIMIT 10").bind(userId).all();
     const merged = {
       available: stats.available || 0,
       withdrawals: stats.withdrawals || 0,
       payoutsOpen: payoutsOpen(env),
+      phone: (me && me.phone) || "",
     };
     const msg = url.searchParams.get("ok")
       ? L(lang, "طلبك اتسجل وهو قيد المراجعة. هتلاقيه في قائمة طلباتك تحت، وهنبلغك أول ما حالته تتغير.", "Your request is in and under review. It is listed below, and you will hear from us when the status changes.")

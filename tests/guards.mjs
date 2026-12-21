@@ -208,6 +208,42 @@ const credit = (h, userId, points) =>
   h.close();
 }
 
+// ------------------------------------------------------------------ 2d. first payout goes home
+{
+  section("first payout: the money has to land on the number the account signed up with");
+  const h = makeEnv({ TR_MAX_POINTS: "100000", TR_DAILY_POINTS_CAP: "500000" });
+  const a = await newUser(h, "wal");
+  await credit(h, a.id, 25000);
+
+  const away = await h.call("/api/withdraw", {
+    method: "POST", jar: a.jar,
+    form: { amount: "50", method: "instapay", wallet: `someone-${uniq()}@instapay`, full_name: "Wallet Test User" },
+  });
+  const awayMsg = decodeURIComponent(away.location || "");
+  check("a first payout to another wallet is refused", away.status === 303 && /err=/.test(away.location || ""), `${away.status} ${awayMsg}`);
+  check("the refusal names the number on the account", awayMsg.includes(a.phone), awayMsg);
+  check("and nothing was recorded", h.one("SELECT COUNT(*) AS c FROM withdrawals").c === 0);
+
+  const home = await h.call("/api/withdraw", {
+    method: "POST", jar: a.jar,
+    form: { amount: "50", method: "instapay", wallet: `${a.phone}@instapay`, full_name: "Wallet Test User" },
+  });
+  check("the first payout to the account number is accepted", home.status === 303 && /ok=1/.test(home.location || ""), `${home.status} ${home.location}`);
+
+  // After the first payout is paid, another wallet is the person's own business.
+  const row = h.one("SELECT * FROM withdrawals WHERE user_id=? ORDER BY id DESC LIMIT 1", a.id);
+  await h.call("/admin", { method: "POST", headers: { "x-admin-token": h.env.ADMIN_TOKEN }, form: { action: "approve", id: String(row.id) } });
+  await h.call("/admin", { method: "POST", headers: { "x-admin-token": h.env.ADMIN_TOKEN }, form: { action: "pay", id: String(row.id), paid_ref: "TRX-W-" + uniq() } });
+  h.db.raw.prepare("UPDATE withdrawals SET created_at=?, day=? WHERE id=?").run(new Date(Date.now() - 2 * 86400_000).toISOString(), "2026-01-09", row.id);
+
+  const second = await h.call("/api/withdraw", {
+    method: "POST", jar: a.jar,
+    form: { amount: "100", method: "instapay", wallet: `other-${uniq()}@instapay`, full_name: "Wallet Test User" },
+  });
+  check("after the first payout, another wallet is allowed", second.status === 303 && /ok=1/.test(second.location || ""), `${second.status} ${decodeURIComponent(second.location || "")}`);
+  h.close();
+}
+
 // ------------------------------------------------------------------ 3. payout review queue
 {
   section("payout review: the first payout waits for a human, and paying is a separate act");
@@ -219,7 +255,7 @@ const credit = (h, userId, points) =>
 
   const req = await h.call("/api/withdraw", {
     method: "POST", jar: a.jar,
-    form: { amount: "50", method: "instapay", wallet: `w-${uniq()}@instapay`, full_name: "Test User Name" },
+    form: { amount: "50", method: "instapay", wallet: `${a.phone}@instapay`, full_name: "Test User Name" },
   });
   check("a valid first request is accepted", req.status === 303 && /ok=1/.test(req.location || ""), `${req.status} ${req.location}`);
   const row = h.one("SELECT * FROM withdrawals ORDER BY id DESC LIMIT 1");
@@ -271,7 +307,7 @@ const credit = (h, userId, points) =>
   await credit(h, b.id, 5200);
   await h.call("/api/withdraw", {
     method: "POST", jar: b.jar,
-    form: { amount: "50", method: "instapay", wallet: `w-${uniq()}@instapay`, full_name: "Second Test User" },
+    form: { amount: "50", method: "instapay", wallet: `${b.phone}@instapay`, full_name: "Second Test User" },
   });
   const bRow = h.one("SELECT * FROM withdrawals WHERE user_id=? ORDER BY id DESC LIMIT 1", b.id);
   const skip = await h.call("/admin", {
@@ -314,7 +350,7 @@ const credit = (h, userId, points) =>
   const w = await newUser(h, "lim3");
   await credit(h, w.id, 25000);
   const first = await h.call("/api/withdraw", {
-    method: "POST", jar: w.jar, form: { amount: "50", method: "instapay", wallet: `w-${uniq()}@instapay`, full_name: "Limit Test User" },
+    method: "POST", jar: w.jar, form: { amount: "50", method: "instapay", wallet: `${w.phone}@instapay`, full_name: "Limit Test User" },
   });
   check("the first request is accepted", first.status === 303 && /ok=1/.test(first.location || ""), `${first.status} ${first.location}`);
   const second = await h.call("/api/withdraw", {
@@ -333,7 +369,7 @@ const credit = (h, userId, points) =>
   let weeklyRefusal = null;
   for (let i = 0; i < lim.withdrawals.perWeek + 2 && !weeklyRefusal; i++) {
     const r = await h.call("/api/withdraw", {
-      method: "POST", jar: w.jar, form: { amount: "100", method: "instapay", wallet: `w-${uniq()}@instapay`, full_name: "Limit Test User" },
+      method: "POST", jar: w.jar, form: { amount: "100", method: "instapay", wallet: `${w.phone}@instapay`, full_name: "Limit Test User" },
     });
     if (r.status === 303 && /ok=1/.test(r.location || "")) {
       // Two days ago keeps the row inside the seven-day window while the unique day value keeps it
