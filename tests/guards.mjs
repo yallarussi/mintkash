@@ -91,6 +91,33 @@ const credit = (h, userId, points) =>
   h.close();
 }
 
+// ------------------------------------------------------------------ 1b. unknown shapes are not outages
+{
+  section("callbacks in shapes we did not expect answer, they do not crash");
+  // A brand-new database is the honest test: it is the state where a missing table turns an
+  // unexpected callback into a 500, and a 500 tells the provider to retry for a week.
+  const h = makeEnv();
+  const signed = (params, secret) => trSign(secret, `${BASE}/api/theoremreach/postback?${new URLSearchParams(params)}`);
+  const shapes = [
+    ["no transaction id", signed({ reward: "100", partner_id: "26329" }, h.env.TR_SECRET_KEY)],
+    ["no reward", signed({ transaction_id: "s1", partner_id: "26329" }, h.env.TR_SECRET_KEY)],
+    ["reward is text", signed({ transaction_id: "s2", reward: "abc", partner_id: "26329" }, h.env.TR_SECRET_KEY)],
+    ["unknown user", signed({ transaction_id: "s3", reward: "100", partner_id: "26329", user_id: "999999" }, h.env.TR_SECRET_KEY)],
+    ["wrong partner", signed({ transaction_id: "s4", reward: "100", partner_id: "1" }, h.env.TR_SECRET_KEY)],
+  ];
+  for (const [name, url] of shapes) {
+    const r = await h.call(url.replace(BASE, ""));
+    check(`a callback with ${name} is answered, not crashed`, r.status < 500, `status ${r.status} ${r.text.slice(0, 80)}`);
+  }
+  const cpx = await h.call("/api/cpx/postback?status=1&trans_id=&user_id=&amount_local=5&hash=x");
+  check("a CPX callback with empty ids is answered, not crashed", cpx.status < 500, `status ${cpx.status}`);
+  const events = await h.call("/api/theoremreach/events?enc_salt=x");
+  check("an events callback with no body is answered, not crashed", events.status < 500, `status ${events.status}`);
+  const health = await h.call("/api/health");
+  check("and the database is still healthy afterwards", health.json && health.json.ok === true, JSON.stringify(health.json).slice(0, 100));
+  h.close();
+}
+
 // ------------------------------------------------------------------ 2. one account per person
 {
   section("one account per person: the phone is unique, the device is a second line");

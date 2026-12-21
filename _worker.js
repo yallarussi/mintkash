@@ -1902,6 +1902,7 @@ async function handleCpxPostback(env, request, url) {
   const decide = (decision, extra) =>
     logEvent(env, null, "cpx_postback_" + decision,
       Object.assign({ transaction_id: transId || null, user_id: userId || null, amount_local: amountLocal || null }, extra || {}));
+  await ensureSchema(env.DB);
 
   if (!env.CPX_SECURE_KEY) {
     await decide("rejected", { reason: "not_configured" });
@@ -2982,6 +2983,7 @@ async function handleHealth(env) {
 // reversed_transactions:[{transaction_id, amount_in_dollars, amount_in_currency}], ban_reason, at}}.
 // They retry for about a week, so enc_salt is the idempotency key.
 async function handleTrEvents(env, request, url) {
+  await ensureSchema(env.DB);
   const check = await trVerifyHash(env, url.toString());
   const salt = (url.searchParams.get("enc_salt") || "").trim();
   let body = {};
@@ -3059,6 +3061,10 @@ async function clawbackTransaction(env, transactionId, data) {
 }
 
 async function handleTrPostback(env, request, url) {
+  // The schema first: this handler writes a row before it decides anything, and on a database that
+  // has never been used the tables did not exist yet. A callback in a shape we did not expect then
+  // answered 500 "no such table: tr_orphans" - an outage caused by a field being missing.
+  await ensureSchema(env.DB);
   const q = url.searchParams;
   const transactionId = (q.get("transaction_id") || "").trim();
   const reward = Number(q.get("reward") || 0);
