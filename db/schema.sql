@@ -68,6 +68,9 @@ CREATE TABLE IF NOT EXISTS withdrawals(
   day TEXT                  -- Cairo day, for the one-payout-per-day rule
 );
 CREATE INDEX IF NOT EXISTS withdrawals_status ON withdrawals(status);
+-- One payout request per user per Cairo day. The worker also creates this guard at boot, but a
+-- database built from this file alone must never exist without it.
+CREATE UNIQUE INDEX IF NOT EXISTS withdrawals_one_per_day ON withdrawals(user_id, day) WHERE day IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS events(
   id INTEGER PRIMARY KEY AUTOINCREMENT,
