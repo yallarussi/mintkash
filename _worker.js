@@ -570,7 +570,7 @@ const shell = (title, body, extraHead = "", lang = "ar") => `<!DOCTYPE html>
   .offer-meta{font-size:12.5px;color:var(--muted);margin-top:3px}
   .offer-reward{font-weight:800;font-size:17px;color:var(--mint-deep);white-space:nowrap}
   .offer-reward span{font-size:13px;color:var(--muted);margin-inline-start:4px}
-  .demo{font-size:10.5px;font-weight:800;background:#FFF4D6;color:#8A6A12;padding:2px 7px;border-radius:999px;vertical-align:middle}
+  .demo{font-size:12px;font-weight:800;background:#FFE1A8;color:#6B4E00;padding:2px 8px;border-radius:999px;vertical-align:middle}
   .req{padding-inline-start:20px;font-size:14px;color:#22352F}
   .req li{margin-bottom:6px}
   .brand .langsw{margin-inline-start:auto;font-size:12.5px;font-weight:800;color:var(--muted);text-decoration:none;border:1px solid var(--line);border-radius:999px;padding:4px 12px;background:#fff}
@@ -1664,12 +1664,12 @@ async function loadOffers(env, filter) {
 }
 
 const KIND_LABEL = { survey: "استبيان", offer: "عرض", game: "لعبة" };
-const PROVIDER_LABEL = { cpx: "CPX", offerwall: "شبكة عروض", demo: "نموذج" };
+const PROVIDER_LABEL = { cpx: "CPX", offerwall: "شبكة عروض", demo: "تجريبي" };
 
 function offerCard(o) {
   return `<a class="offer" href="/offer/${o.id}">
     <div class="offer-main">
-      <div class="offer-title">${o.title}${o.demo ? ' <span class="demo">نموذج</span>' : ""}</div>
+      <div class="offer-title">${o.title}${o.demo ? ' <span class="demo">تجريبي — مفيش فلوس</span>' : ""}</div>
       <div class="offer-meta">${KIND_LABEL[o.kind] || o.kind} · ${o.minutes} دقايق · ${PROVIDER_LABEL[o.provider] || o.provider}</div>
     </div>
     <div class="offer-reward">${o.reward}<span>نقطة</span></div>
@@ -1684,7 +1684,7 @@ function discoverPage(filter, offers) {
   ${offers.length ? `<div class="list">${offers.map(offerCard).join("")}</div>`
     : `<div class="card" style="text-align:center"><p style="font-weight:800;margin-bottom:6px">مفيش عروض متاحة دلوقتي</p>
        <p class="muted">بنضيف عروض جديدة كل يوم. ارجع بكرة أو ابدأ من صفحة الحساب.</p></div>`}
-  <p class="muted" style="margin-top:18px;font-size:14px;line-height:1.9">المكافأة اللي بتشوفها هي اللي بتتضاف لرصيدك. السحوبات لسه مقفولة وبتفتح بعد أول تحصيل من الشبكة.</p>`);
+  <p class="muted" style="margin-top:18px;font-size:14px;line-height:1.9">المكافأة بتتضاف لرصيدك لما العرض يكون حقيقي ومتأكد من الشبكة. العروض اللي عليها علامة «تجريبي» أمثلة، مش بتضيف رصيد.</p>`);
 }
 
 function offerPage(o) {
@@ -1692,7 +1692,7 @@ function offerPage(o) {
   return shell("العرض · MintKash", `
   ${nav("discover")}
   <div class="card">
-    <div class="offer-title" style="font-size:19px">${o.title}${o.demo ? ' <span class="demo">نموذج</span>' : ""}</div>
+    <div class="offer-title" style="font-size:19px">${o.title}${o.demo ? ' <span class="demo">تجريبي — مفيش فلوس</span>' : ""}</div>
     <div class="offer-meta" style="margin-top:6px">${KIND_LABEL[o.kind] || o.kind} · ${o.minutes} دقايق · ${PROVIDER_LABEL[o.provider] || o.provider}</div>
     <div class="balance" style="margin-top:14px">${o.reward}</div>
     <div class="muted" style="font-size:15px;margin-top:2px">نقطة</div>
@@ -1702,7 +1702,7 @@ function offerPage(o) {
       <li>تستخدم بياناتك الحقيقية، مفيش حسابات مكررة.</li>
       <li>تخلّي الصفحة مفتوحة لحد ما تشوف رسالة الإكمال.</li>
     </ul>
-    <div class="hint" style="margin-top:16px">المكافأة بتتحسب لما الشبكة تأكد الإكمال، وده بياخد من دقيقة لعشر دقايق عادةً.</div>
+    <div class="hint" style="margin-top:16px">${o.demo ? "ده عرض تجريبي لعرض الشكل. مش هيتضاف لرصيدك ومش هيطلب منك أي بيانات." : "المكافأة بتتحسب لما الشبكة تأكد الإكمال، وده بياخد من دقيقة لعشر دقايق عادةً."}</div>
     <button disabled style="margin-top:16px">العروض بتفتح قريب</button>
     <p class="muted" style="margin-top:8px;font-size:12.5px">حائط الاستبيانات لسه مش متوصل. أول ما يتفتح، الزرار ده هيشتغل.</p>
   </div>`);
