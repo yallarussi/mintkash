@@ -85,6 +85,9 @@
   --warn-line:#EBDCB4;
   --warn-text:#4E4218;
 
+  /* ---------- weight: the design tops out here ---------- */
+  --fw-bold:600;
+
   /* ---------- type scale (1.25-ish, fluid display) ---------- */
   --fs-11:.6875rem; --fs-12:.75rem;  --fs-13:.8125rem; --fs-14:.875rem;
   --fs-15:.9375rem; --fs-16:1rem;    --fs-18:1.125rem; --fs-20:1.25rem;
