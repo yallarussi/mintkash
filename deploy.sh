@@ -222,10 +222,10 @@ deploy_site() {
   check_site_copy
   verify_artifact "$SITE_DIST" site
 
-  # Ads are off on this site until the allowed categories are decided (2026-12-21: a gambling ad and a
-  # fake-browser-notification ad were served). The check is inverted rather than removed, so a page that
-  # brings a unit back without a decision fails the deploy. Set AD_EXPECT=some to restore the old check.
-  AD_EXPECT="${AD_EXPECT:-none}"
+  # Basel's decision on 2026-12-21: ads run, with gambling and fake-notification creatives excluded.
+  # The unit is expected on the pages that should carry one, and the check fails if it is missing or
+  # doubled. AD_EXPECT=none is the way to ship a site deliberately without ads.
+  AD_EXPECT="${AD_EXPECT:-some}"
   if [ "$AD_EXPECT" = "none" ]; then
     say "ad units: this site ships without ads"
     carried=$(grep -rl 'bauval.org/22/' "$SITE_DIST" --include='*.html' 2>/dev/null | head -5 || true)
