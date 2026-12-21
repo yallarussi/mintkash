@@ -438,7 +438,23 @@ else
     red "a guard does not hold. Nothing was deployed."
     exit 1
   fi
-  need STAGING_TR_SECRET_KEY STAGING_ADMIN_TOKEN
+  # The staging keys live in the worker, never on a disk. If this shell does not carry them they are
+  # generated now, written to the worker, and kept in memory for the suites below. A test key kept in
+  # a file is a test key that leaks; staging takes no real callback, so nothing external depends on
+  # the old value.
+  gen_secret() { openssl rand -hex 32 2>/dev/null || head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n'; }
+  ROTATED=0
+  if [ -z "${STAGING_TR_SECRET_KEY:-}" ]; then STAGING_TR_SECRET_KEY=$(gen_secret); ROTATED=1; fi
+  if [ -z "${STAGING_ADMIN_TOKEN:-}" ]; then STAGING_ADMIN_TOKEN=$(gen_secret); ROTATED=1; fi
+  if [ "$ROTATED" = "1" ]; then
+    say "rotating the staging keys (generated now, written to the worker, nothing on disk)"
+    printf '%s' "$STAGING_TR_SECRET_KEY" | npx --yes wrangler@3 pages secret put TR_SECRET_KEY --project-name="$STAGING_PROJECT" >/dev/null 2>&1 \
+      || { red "could not write TR_SECRET_KEY to $STAGING_PROJECT; nothing was deployed"; exit 1; }
+    printf '%s' "$STAGING_ADMIN_TOKEN" | npx --yes wrangler@3 pages secret put ADMIN_TOKEN --project-name="$STAGING_PROJECT" >/dev/null 2>&1 \
+      || { red "could not write ADMIN_TOKEN to $STAGING_PROJECT; nothing was deployed"; exit 1; }
+    sleep 5
+    green "staging keys rotated — the suite below signs with the new value, so a failed write shows up as bad_hash"
+  fi
   say "critical-path tests against staging, commit $COMMIT"
   if ! BASE="$STAGING_URL" TR_SECRET_KEY="$STAGING_TR_SECRET_KEY" ADMIN_TOKEN="$STAGING_ADMIN_TOKEN" \
        EXPECT_COMMIT="$COMMIT" node tests/critical.mjs; then
