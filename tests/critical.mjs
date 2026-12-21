@@ -497,9 +497,11 @@ async function main() {
   check(`${askEgP} EGP is refused for being above what is still available`,
     aboveAvailable.status === 303 && /available|المتاح/.test(aboveMsg), aboveMsg || `status ${aboveAvailable.status}`);
 
+  // The same wallet on purpose: this check is about the daily rule. A different wallet would also
+  // trip the first-payout rule, and the refusal would name that rule instead of the one under test.
   const second = await req("POST", "/api/withdraw", {
     form: true, jar: a.jar,
-    body: { amount: "100", method: "instapay", wallet: `t-${uniq()}@instapay`, full_name: "Test User Name" },
+    body: { amount: "100", method: "instapay", wallet: WALLET, full_name: "Test User Name" },
   });
   const secondMsg = decodeURIComponent(String(second.location || ""));
   check("a second request the same day is refused by the daily rule",
