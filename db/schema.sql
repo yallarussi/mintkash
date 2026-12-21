@@ -105,6 +105,10 @@ CREATE TABLE IF NOT EXISTS events(
   meta TEXT,
   created_at TEXT NOT NULL
 );
+-- /api/health reads this table twice on every call (newest postback, 24-hour tally by name). Without
+-- this index both are full scans, and a monitor polling health pays for them out of the same daily
+-- row-read budget as real users.
+CREATE INDEX IF NOT EXISTS events_name_created ON events(name, created_at);
 
 CREATE TABLE IF NOT EXISTS daily_claims(
   id INTEGER PRIMARY KEY AUTOINCREMENT,

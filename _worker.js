@@ -285,6 +285,11 @@ async function ensureSchema(db) {
     "CREATE INDEX IF NOT EXISTS withdrawal_reviews_wd ON withdrawal_reviews(withdrawal_id)",
     "CREATE INDEX IF NOT EXISTS withdrawals_status ON withdrawals(status)",
     "CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, name TEXT NOT NULL, meta TEXT, created_at TEXT NOT NULL)",
+    // Health asks two questions of this table every time it runs: the newest postback, and a 24-hour
+    // tally by name. Without an index both are full scans, and a watcher that polls health every
+    // thirty minutes pays for them out of the same daily row-read budget as real users. The index
+    // turns both into seeks.
+    "CREATE INDEX IF NOT EXISTS events_name_created ON events(name, created_at)",
     // A paid payout writes exactly one ledger row. The index is what makes a double click in /admin
     // impossible to turn into a double debit, whatever the human types in the reference field.
     "CREATE UNIQUE INDEX IF NOT EXISTS ledger_withdraw_once ON ledger(ref) WHERE kind='withdraw'",
@@ -2907,6 +2912,16 @@ async function payReferralsForReferee(env, refereeId) {
 // checks this first.
 async function handleHealth(env) {
   const started = Date.now();
+  // A monitor that asks every thirty minutes is fine; five monitors asking in the same minute is
+  // five reads of the same answer. One minute of memory per isolate costs nothing and keeps the
+  // health check from being part of the load it is measuring.
+  // The key carries the resolved limits as well as the commit, so a test environment with different
+  // ceilings can never be answered from another environment's memory.
+  const memoKey = `${env.CF_PAGES_COMMIT_SHA || ""}|${JSON.stringify(limits(env))}`;
+  const memo = globalThis.__mkHealthMemo;
+  if (memo && memo.key === memoKey && Date.now() - memo.at < 60_000) {
+    return json(memo.body, memo.status, { "cache-control": "no-store" });
+  }
   const out = {
     ok: false,
     service: "mintkash-app",
@@ -2974,7 +2989,9 @@ async function handleHealth(env) {
   } catch (err) {
     out.db.error = String((err && err.message) || err);
   }
-  return json(out, out.ok ? 200 : 503, { "cache-control": "no-store" });
+  const status = out.ok ? 200 : 503;
+  globalThis.__mkHealthMemo = { at: Date.now(), key: memoKey, body: out, status };
+  return json(out, status, { "cache-control": "no-store" });
 }
 
 // ---------------------------------------------------------------- TheoremReach events (reversals, bans)
