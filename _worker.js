@@ -1235,6 +1235,8 @@ async function handleSignup(env, request, lang = "ar") {
   const byPhone = await env.DB.prepare("SELECT * FROM users WHERE phone=?").bind(phone).first();
   const account = byEmail || byPhone || null;
   let userId;
+  let preCode = null;         // a code sent before the row existed, for a brand-new account
+  let preSent = null;
   let destEmail = email;      // where the code goes
   let masked = false;         // true when that is not the address they typed, so we do not print it
   if (account) {
@@ -1258,6 +1260,23 @@ async function handleSignup(env, request, lang = "ar") {
     if ((ipCount && ipCount.c ? ipCount.c : 0) >= IP_CAP) {
       return html(signupPage(L(lang, "عدد الحسابات من الشبكة دي وصل الحد النهاردة. جرّب بكرة.", "The sign-up limit for this network is reached for today. Try tomorrow."), env.TURNSTILE_SITE_KEY, false, lang), 429, devCookie);
     }
+    // The code goes out before the row exists. An account that cannot receive its code is a person
+    // stuck on a screen they cannot finish, and a row that can never be used is worse than no row:
+    // on 2026-12-21 a signup whose mail bounced left exactly that, and answered 503.
+    const ipCodes = await env.DB.prepare(
+      "SELECT COUNT(*) AS c FROM email_codes c JOIN users u ON u.id=c.user_id WHERE u.signup_ip=? AND c.created_at>=?"
+    ).bind(ip, new Date(Date.now() - 3600_000).toISOString()).first();
+    if ((ipCodes && ipCodes.c ? ipCodes.c : 0) >= Number(env.CODE_PER_IP_HOUR || 12)) {
+      await logEvent(env, null, "code_refused", { reason: "ip_cap", ip, count: ipCodes.c, before_account: true });
+      return err("طلبات كتير من الشبكة دي. جرّب بعد شوية.", "Too many requests from this network. Try again a little later.", 429);
+    }
+    preCode = String(Math.floor(100000 + Math.random() * 900000));
+    preSent = await sendCodeEmail(env, email, preCode);
+    if (!preSent.sent && env.DEV_SHOW_CODE !== "1") {
+      await logEvent(env, null, "signup_blocked", { reason: "email_unsent", ...preSent, domain: email.split("@")[1] || null });
+      return html(signupPage(L(lang, "مش قادرين نبعت الإيميل دلوقتي. جرّب بعد شوية.", "We cannot send email right now. Try again shortly."), env.TURNSTILE_SITE_KEY, false, lang), 503);
+    }
+
     const refCode = String(cookieGet(request, "mk_ref") || "").trim().toUpperCase();
     const referrer = refCode ? await env.DB.prepare("SELECT id FROM users WHERE ref_code=?").bind(refCode).first() : null;
     const myCode = await uniqueRefCode(env);
@@ -1317,12 +1336,12 @@ async function handleSignup(env, request, lang = "ar") {
     return err("طلبات كتير من الشبكة دي. جرّب بعد شوية.", "Too many requests from this network. Try again a little later.", 429);
   }
 
-  const code = String(Math.floor(100000 + Math.random() * 900000));
+  const code = preCode || String(Math.floor(100000 + Math.random() * 900000));
   await env.DB.prepare(
     "INSERT INTO email_codes(user_id,code_hash,expires_at,used,created_at) VALUES(?,?,?,0,?)"
   ).bind(userId, await sha256Hex(code), new Date(Date.now() + CODE_TTL_MIN * 60_000).toISOString(), nowIso()).run();
 
-  const sent = await sendCodeEmail(env, destEmail, code);
+  const sent = preCode ? preSent : await sendCodeEmail(env, destEmail, code);
   await logEvent(env, userId, "code_sent", { ...sent, to_account: masked, supplied_email_matched: !masked });
 
   // When the code went to an address the caller did not type, answer without a form: the address on
