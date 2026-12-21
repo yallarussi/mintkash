@@ -290,6 +290,9 @@ case "${1:-deploy}" in
     COMMIT=$(git rev-parse HEAD)
     MSG=$(git log -1 --pretty=%s | cut -c1-120)
     require_pushed_commit
+    # lastmod comes from git, never from a hand or from "today": a page dated
+    # today because it was deployed is a page crawlers learn to ignore.
+    python3 "$(cd "$(dirname "$0")" && pwd)/scripts/sitemap-lastmod.py"
     SITE_DIST=$(mktemp -d)
     cp -a "$(cd "$(dirname "$0")" && pwd)/site/." "$SITE_DIST"/
     deploy_site
