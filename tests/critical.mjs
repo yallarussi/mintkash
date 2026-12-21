@@ -654,6 +654,12 @@ async function main() {
   const first = noteList[0] || {};
   check("its title is a plain string, not a wrapper", typeof first.title === "string" && first.title.charAt(0) !== "{", String(first.title).slice(0, 60));
   check("and it is the Arabic sentence the caller passed", /[\u0600-\u06FF]/.test(String(first.title)), String(first.title).slice(0, 60));
+  const enNotes = await req("GET", "/api/v1/notifications?lang=en", { jar: noteUser.jar });
+  const enFirst = ((enNotes.json && enNotes.json.notifications) || [])[0] || {};
+  check("the same notification reads in English when asked in English", /[A-Za-z]{4,}/.test(String(enFirst.title)) && !/[\u0600-\u06FF]/.test(String(enFirst.title)), String(enFirst.title).slice(0, 60));
+  const arNotes = await req("GET", "/api/v1/notifications?lang=ar", { jar: noteUser.jar });
+  const arFirst = ((arNotes.json && arNotes.json.notifications) || [])[0] || {};
+  check("and in Arabic when asked in Arabic", /[\u0600-\u06FF]/.test(String(arFirst.title)), String(arFirst.title).slice(0, 60));
   const enPage = await req("GET", "/notifications?lang=en", { jar: noteUser.jar });
   check("the English notifications page renders without leaking the wrapper", enPage.status === 200 && !enPage.text.includes('{"ar"'), `status ${enPage.status}`);
 

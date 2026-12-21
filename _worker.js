@@ -745,13 +745,18 @@ const shell = (title, body, extraHead = "", lang = "ar") => `<!DOCTYPE html>
       display:flex;align-items:stretch;gap:6px;padding:7px 10px calc(7px + env(safe-area-inset-bottom));
       background:#fff;border-block-start:1px solid var(--line);
       box-shadow:0 -10px 26px -20px rgba(11,31,26,.55);
-      overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:none;
+      overflow:hidden;
     }
-    .nav::-webkit-scrollbar{display:none}
-    .navscroll{display:flex;flex:1 1 auto;gap:6px;min-width:0}
+    /* only the tabs scroll: the bell carries the unread badge and must never be the thing that
+       slides off the edge. The .nav prefix is needed to outrank the display:contents below. */
+    .nav .navscroll{display:flex;flex:1 1 0;gap:6px;min-width:0;overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:none}
+    .nav .navscroll::-webkit-scrollbar{display:none}
     .nav a{flex:0 0 auto;padding:12px 13px;font-size:12.5px}
     .nav .bell{flex:0 0 auto;width:46px}
   }
+  /* English tab labels are wider than the Arabic ones, so the row scrolls on a phone. Tighten it
+     before it starts cutting words; the script after the nav keeps the active tab centred. */
+  @media (max-width:420px){.nav a{padding:12px 9px;font-size:11.5px}.nav .bell{width:42px}}
   .navscroll{display:contents}
   .navscroll::-webkit-scrollbar{display:none}
   .nav a{text-align:center;padding:9px 6px;border-radius:12px;background:#fff;border:1px solid var(--line);font-weight:800;font-size:12.5px;color:var(--muted);text-decoration:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -1534,6 +1539,8 @@ async function handleSignup(env, request, lang = "ar") {
       kind: "account",
       title: "أهلاً بيك في MintKash",
       body: "ابدأ بأول استبيان، واستلم مكافأة اليوم من صفحة اليومي.",
+      titleEn: "Welcome to MintKash",
+      bodyEn: "Start with your first survey, then collect today's reward from the Daily page.",
       href: "/daily",
     });
   }
@@ -3241,6 +3248,8 @@ async function apiHandler(env, request, url, path) {
       kind: "daily",
       title: "استلمت مكافأة النهاردة",
       body: `اليوم ${dayNo} في الستريك. بكرة في مكافأة تانية لو دخلت واستلمت.`,
+      titleEn: "Today's reward is in",
+      bodyEn: `Day ${dayNo} of your streak. There is another reward tomorrow if you check in and collect.`,
       href: "/daily",
     });
     await logEvent(env, userId, "daily_claim", { amount, dayNo });
@@ -3586,6 +3595,8 @@ async function handle(request, env, ctx) {
         kind: "daily",
         title: "استلمت مكافأة النهاردة",
         body: `اليوم ${dayNo} في الستريك. بكرة في مكافأة تانية لو دخلت واستلمت.`,
+        titleEn: "Today's reward is in",
+        bodyEn: `Day ${dayNo} of your streak. There is another reward tomorrow if you check in and collect.`,
         href: "/daily",
       });
       if (dayNo === 7) {
