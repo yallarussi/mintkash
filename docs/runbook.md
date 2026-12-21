@@ -157,6 +157,30 @@ What `/signup` does with the email and phone it is given:
 The masked page exists so a mistyped phone is not a dead end, without ever printing an address the
 caller did not already type. That is deliberate; do not "fix" it into showing the address.
 
+### The row is created after the code, never before
+
+For a **new** account the order is: check the caps, send the code, then insert the `users` row. If the
+mail provider refuses the send, no row is created and the page says the email cannot be sent right now.
+
+It used to be the other way round, and on 2026-12-21 that produced user id 14: a row for an address the
+provider had rejected (`@example.com` is reserved and Resend refuses it), an account that could never
+receive a code, and a 503 to the person. A row that does not exist is easier to explain than a row stuck
+half-made, and it does not inflate every user count in the meantime.
+
+`node tests/signup-order.mjs` holds this by running the real handler twice against a database shim, once
+with the provider refusing and once accepting. It is part of the deploy gate, so a change that restores
+the old order fails the deploy instead of reaching production. It needs no network and no staging.
+
+**User id 14 is that row and is not a user.** It stays in the table as a record of the bug rather than
+being deleted, so any count of people must exclude it:
+
+```sql
+SELECT COUNT(*) FROM users WHERE id <> 14 AND email_verified = 1;
+```
+
+Every account created from now on either received a code or never came into being, so no other id needs
+this treatment.
+
 ### Every cap, what it counts, and where it lives
 
 | Cap | Value in production | Where it lives | What happens when it is hit |

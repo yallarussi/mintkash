@@ -272,13 +272,22 @@ else
     red "site copy states a condition that can change, or promises a real user's name; nothing was deployed"
     exit 1
   fi
+fi
 
-# This one is about the app's own proofs page, so it runs on every deploy.
+# The two gates below are about the app, and an app-only run still ships _worker.js, so they run on
+# every deploy. Until 2026-12-21 the proofs gate sat inside the site branch and an app-only run walked
+# past it.
 say "proofs name mapping"
 if ! node tests/proofs-name.mjs; then
   red "a payout could show a name without consent; nothing was deployed"
   exit 1
 fi
+
+# A signup whose code never left the building must leave no account behind.
+say "signup order"
+if ! node tests/signup-order.mjs; then
+  red "a failed signup email would leave an account the person cannot finish; nothing was deployed"
+  exit 1
 fi
 
 say "staging -> $STAGING_PROJECT"
