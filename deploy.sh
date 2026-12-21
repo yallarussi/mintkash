@@ -305,7 +305,7 @@ case "${1:-deploy}" in
     exit 0
     ;;
 
-  deploy|--skip-tests)
+  deploy|--skip-tests|--staging-only)
     ;;
   *)
     red "unknown command: $1"; exit 2
@@ -481,6 +481,11 @@ if [ -n "${CAPS_D1_ID:-}" ]; then
   green "caps hold on $COMMIT"
 else
   red "CAPS_D1_ID not set: skipping the rate-limit checks. Set it to run the full gate."
+fi
+
+if [ "${1:-deploy}" = "--staging-only" ]; then
+  green "staging only: $COMMIT is live on $STAGING_PROJECT and the suites ran against it. production untouched."
+  exit 0
 fi
 
 say "production -> $PROD_PROJECT"
