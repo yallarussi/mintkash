@@ -141,6 +141,17 @@ for (const file of files) {
   });
 }
 
+// The payout arithmetic on the site is generated from daysToFirstPayout() in _worker.js. If a rule
+// changes in the app and nobody regenerates the site, the site keeps publishing the old number —
+// so the gate that ships the site is where the two are compared. See scripts/site-numbers.mjs.
+if (!process.env.DEPLOY_APP_ONLY) {
+  const { checkNumbers } = await import("./site-numbers.mjs");
+  if (!checkNumbers(SITE)) {
+    console.log("FAIL the site's payout arithmetic disagrees with the app. Nothing was deployed.");
+    process.exit(1);
+  }
+}
+
 if (!checked) {
   console.log(`FAIL no pages found under ${SITE}`);
   process.exit(1);

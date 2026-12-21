@@ -838,8 +838,8 @@ function appHomePage(lang = "ar") {
   </div>
 
   <div class="hint" style="margin-top:16px">${L2(
-    "<b>بصراحة:</b> حائط الاستبيانات لسه مقفول، ومفيش موعد معلن لفتحه. اللي تقدر تجمعه دلوقتي من الألعاب والمكافأة اليومية بين 0.75 و1.65 جنيه في اليوم، وأول سحب 50 جنيه.",
-    "<b>Plainly:</b> the survey wall is still closed and no date is announced. Games and the daily reward currently earn between 0.75 and 1.65 EGP a day, and the first payout is 50 EGP.")}</div>
+    "<b>بصراحة:</b> حائط الاستبيانات لسه مقفول، ومفيش موعد معلن لفتحه. أسرع طريق لأول 50 جنيه دلوقتي هو 45 يوم بالحضور اليومي، أو 33 يوم مع 3 جولات كل يوم.",
+    "<b>Plainly:</b> the survey wall is still closed and no date is announced. The fastest road to the first 50 EGP is 45 days of showing up, or 33 days with three game rounds a day.")}</div>
 
   <p class="muted" style="margin-top:16px;text-align:center;font-size:12.5px">
     <a href="https://mintkash.com/terms/">${L2("الشروط", "Terms")}</a> ·
@@ -3626,4 +3626,4 @@ async function handle(request, env, ctx) {
   return asset;
 }
 
-export { proofDisplay };
+export { proofDisplay, daysToFirstPayout, STREAK_LADDER, GAME_POINTS_PER_ROUND, GAME_ROUNDS_PER_DAY, MIN_FIRST_WITHDRAW, streakReward, pts, ptsToPiasters };
