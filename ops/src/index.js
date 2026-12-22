@@ -513,9 +513,116 @@ async function runWatch(env, opts = {}) {
     }
   }
   const delivered = !fresh.length || (email && email.sent);
-  await env.DB.prepare("INSERT INTO ops_runs(kind,ok,alerts,detail,created_at) VALUES('watch',?,?,?,?)")
-    .bind(delivered ? 1 : 0, fresh.length, JSON.stringify({ keys: fresh.map((a) => a.key), email }).slice(0, 2000), nowIso()).run();
-  return { at: snap.at, alerts: fresh.map((a) => a.key), snapshot: snap, email };
+  // How long has the log been empty? This is the only record that survives an isolate: when the
+  // database was the thing refusing queries, nothing could be written, and memory dies with the
+  // isolate. The gap in ops_runs cannot be lost the same way - it is still there when the database
+  // comes back, which is exactly when the recovery line has to be sent.
+  let gapMinutes = 0;
+  try {
+    const last = await env.DB.prepare("SELECT created_at FROM ops_runs WHERE kind='watch' ORDER BY id DESC LIMIT 1").first();
+    if (last && last.created_at) gapMinutes = Math.max(0, Math.round((Date.now() - new Date(last.created_at).getTime()) / 60000));
+  } catch (_) { /* nothing to measure: the pass will report its own failure below */ }
+  let logged = true;
+  try {
+    await env.DB.prepare("INSERT INTO ops_runs(kind,ok,alerts,detail,created_at) VALUES('watch',?,?,?,?)")
+      .bind(delivered ? 1 : 0, fresh.length, JSON.stringify({ keys: fresh.map((a) => a.key), email }).slice(0, 2000), nowIso()).run();
+  } catch (err) {
+    // The pass ran and the checks answered, but the watcher cannot leave a record. That is its own
+    // condition, not a quiet day: an empty log with no line saying why is the worst possible state,
+    // because it looks exactly like a site with nothing wrong.
+    logged = false;
+    await watcherFailed(env, err, opts.event, "the watcher ran but could not write its own ops_runs row");
+  }
+  return { at: snap.at, alerts: fresh.map((a) => a.key), snapshot: snap, email, logged, gapMinutes };
+}
+
+// ------------------------------------------------------------------ the watcher's own health
+// On 21 Dec 2026 the D1 account hit its daily row-read ceiling at 15:00 UTC. Every query on the
+// account was refused until midnight, this worker could not write its own ops_runs row for 520
+// minutes, and it sent 28 "monitoring worker failed" emails between 15:25 and 23:55 - 25 of them
+// five minutes apart, at night, to an inbox nobody was reading. Detection worked. Delivery did not:
+// a flood is the same as silence, because a person learns to skip it, and the skip is what they
+// remember.
+//
+// The gate is the clock, not storage. The cron fires every five minutes, so only the :00 pass may
+// email: one an hour, and it keeps working while the database is the broken part - which is exactly
+// when a cooldown written to ops_state could not be written at all.
+const FAILURE_EMAIL_MINUTE = 5;
+let failureSinceIso = "";   // isolate memory: all that is left when the database is the failure
+
+function cronMinute(event) {
+  const at = event && event.scheduledTime ? new Date(event.scheduledTime) : new Date();
+  return at.getUTCMinutes();
+}
+
+function humanFor(ms) {
+  const m = Math.max(0, Math.round(ms / 60000));
+  if (m < 60) return m + " minutes";
+  const h = Math.floor(m / 60), r = m % 60;
+  return r ? h + "h " + r + "m" : h + "h";
+}
+
+/** Record that the watcher itself failed, and email about it at most once an hour. */
+async function watcherFailed(env, err, event, what) {
+  const at = new Date((event && event.scheduledTime) || Date.now());
+  const detail = String((err && (err.stack || err.message)) || err || "unknown error").slice(0, 1200);
+  if (!failureSinceIso) failureSinceIso = at.toISOString();
+  let since = failureSinceIso;
+  // The durable row is better when it can be written, because it survives this isolate. When the
+  // database is what is refusing queries there is nothing to write to, and memory is the record.
+  try {
+    const row = await stateGet(env, "watcher_failed_at");
+    if (row && row.value) since = row.value;
+    else await stateSet(env, "watcher_failed_at", since);
+  } catch (_) { /* expected: the database is the thing that is down */ }
+  if (cronMinute(event) >= FAILURE_EMAIL_MINUTE) return { sent: false, gated: true, since };
+
+  const body = [
+    "What broke: " + what + ".",
+    "Since: " + since + (at.getTime() - new Date(since).getTime() < 60000 ? " (first failure)" : " (" + humanFor(at.getTime() - new Date(since).getTime()) + " as of this message)") + ".",
+    "One number: " + detail.split("\n")[0].slice(0, 200),
+    "Still working: this email path, and every check that does not need the database.",
+    "An empty ops_runs log is not a quiet day - the watcher could not write its own row, so there is no record to leave behind.",
+    "",
+    "Detail:",
+    detail,
+  ].join("\n");
+  return sendEmail(env, "[MintKash] the monitoring worker cannot run", body);
+}
+
+/** One email when the watcher runs again, saying how long it was out. */
+async function watcherRecovered(env, event, gapMinutes = 0) {
+  const at = new Date((event && event.scheduledTime) || Date.now());
+  let since = "";
+  try {
+    const row = await stateGet(env, "watcher_failed_at");
+    if (row && row.value) { since = row.value; await stateSet(env, "watcher_failed_at", ""); }
+  } catch (_) { /* the row is unreachable: memory below is the record */ }
+  // A row that was never written is as good as a throw: during a database outage there was nothing
+  // to write to, and the isolate's memory is the only account of how long this lasted.
+  if (!since) since = failureSinceIso;
+  // Memory is empty and the durable row was never written - which is what a database outage leaves
+  // behind. The gap in ops_runs is the record that survived it: if the last watch row is old, the
+  // watcher was down for that long, and saying so is the whole point of this email.
+  const GAP_MINUTES = 20;
+  let fromGap = false;
+  if (!since && gapMinutes >= GAP_MINUTES) {
+    since = new Date(at.getTime() - gapMinutes * 60000).toISOString();
+    fromGap = true;
+  }
+  if (!since) return { sent: false };
+  failureSinceIso = "";
+  const mins = Math.max(0, Math.round((at.getTime() - new Date(since).getTime()) / 60000));
+  const body = [
+    "What: the monitoring worker is running again.",
+    "Down for: " + humanFor(mins * 60000) + ", from " + since + " to " + at.toISOString() + ".",
+    "One number: " + mins + " minutes without a check - anything that broke inside that window was not seen.",
+    fromGap
+      ? "How this was measured: the watcher could not write its own row while it was down, so this comes from the gap before the last ops_runs row rather than from a note it left."
+      : "How this was measured: from the failure it recorded before it stopped.",
+    "Still working: everything it checks, now.",
+  ].join("\n");
+  return sendEmail(env, "[MintKash] the monitoring worker is back after " + humanFor(mins * 60000), body);
 }
 
 // ------------------------------------------------------------------ http
@@ -563,10 +670,18 @@ export default {
           await env.DB.prepare("INSERT INTO ops_runs(kind,ok,alerts,detail,created_at) VALUES('recon',?,0,?,?)")
             .bind(r.ok ? 1 : 0, JSON.stringify(r).slice(0, 4000), nowIso()).run();
         } else {
-          await runWatch(env, {});
+          const pass = await runWatch(env, { event });
+          // A pass that finishes and leaves its row behind is the only evidence that the outage is
+          // over. A pass that could not write its row is still broken, so it gets no recovery line:
+          // "back" and "still cannot record itself" in the same minute is how a reader stops
+          // believing both.
+          if (pass && pass.logged === false) return;
+          await watcherRecovered(env, event, pass ? pass.gapMinutes : 0);
+          return;
         }
+        await watcherRecovered(env, event);
       } catch (err) {
-        await sendEmail(env, "[MintKash] ALERT monitoring worker failed", String((err && err.stack) || err).slice(0, 2000));
+        await watcherFailed(env, err, event, "the monitoring worker threw before it finished a pass");
       }
     })());
   },
