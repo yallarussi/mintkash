@@ -17,6 +17,7 @@ const h = makeEnv({
   // The suites create several accounts from one address and fund them generously; the production
   // numbers would (correctly) stop them. These overrides exist only in this process.
   SIGNUP_IP_CAP: "1000",
+  SURVEY_WALL_OPEN: process.env.WALL || "1",
   TR_MAX_POINTS: "250000",
   TR_DAILY_POINTS_CAP: "1000000",
   TR_MAX_PER_HOUR: "1000",

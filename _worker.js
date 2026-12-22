@@ -1042,6 +1042,9 @@ function verifyPage(email, devCode = "", lang = "ar", postEmail = email) {
 
 function dashboardPage(u, stats, withdrawals, daily, env, tasks, lang = "ar") {
   const balance = stats.balance || 0;
+  // The wall flag is global, but the wall itself can be open for one account (the allowlist). The
+  // dashboard must say what this person can actually do, not what the flag says.
+  const wallOpen = wallAllowed(env, u);
   const payoutsOpen = stats.payoutsOpen;
   const min = (stats.withdrawals || 0) === 0 ? MIN_FIRST_WITHDRAW : MIN_NEXT_WITHDRAW;
   const taskRows = tasks ? [
@@ -1074,9 +1077,14 @@ function dashboardPage(u, stats, withdrawals, daily, env, tasks, lang = "ar") {
   </div>
 
   <div class="list" style="margin-bottom:14px">
-    <a class="offer" href="/discover">
-      <div><div class="offer-title">${L(lang, "ابدأ استبيان", "Start a survey")}</div>
-      <div class="offer-meta">${stats.wallOpen ? L(lang, "استبيانات من شركات أبحاث، النقاط بتتحسب على طول", "Surveys from research panels, points credited straight away") : L(lang, "حائط الاستبيانات بيفتح قريب", "The survey wall opens soon")}</div></div>
+    <a class="offer" href="/daily">
+      <div><div class="offer-title">${daily.claimedToday ? L(lang, "مكافأة النهاردة اتلمت", "Today's reward is in") : L(lang, "استلم مكافأة النهاردة", "Claim today's reward")}</div>
+      <div class="offer-meta">${daily.claimedToday ? L(lang, "ارجع بكرة والستريك يزيد", "Come back tomorrow to keep the streak") : L(lang, `+${num(daily.nextAmount)} نقطة دلوقتي`, `+${num(daily.nextAmount)} points right now`)}</div></div>
+      <div class="offer-reward">→</div>
+    </a>
+    <a class="offer" href="/play">
+      <div><div class="offer-title">${L(lang, "العب لعبة قصيرة", "Play a short game")}</div>
+      <div class="offer-meta">${L(lang, "ألعاب سريعة بتدّي نقاط على طول", "Quick games that pay points right away")}</div></div>
       <div class="offer-reward">→</div>
     </a>
     <a class="offer" href="/invite">
@@ -1084,6 +1092,17 @@ function dashboardPage(u, stats, withdrawals, daily, env, tasks, lang = "ar") {
       <div class="offer-meta">${L(lang, `+${num(REFERRAL_POINTS)} نقطة لك وله بعد أول استبيان`, `+${REFERRAL_POINTS} points each after their first survey`)}</div></div>
       <div class="offer-reward">→</div>
     </a>
+    ${wallOpen
+      ? `<a class="offer" href="/offers">
+          <div><div class="offer-title">${L(lang, "ابدأ استبيان", "Start a survey")}</div>
+          <div class="offer-meta">${L(lang, "استبيانات من شركات أبحاث، النقاط بتتحسب على طول", "Surveys from research panels, points credited straight away")}</div></div>
+          <div class="offer-reward">→</div>
+        </a>`
+      : `<div class="offer" style="opacity:.65;cursor:default">
+          <div><div class="offer-title">${L(lang, "الاستبيانات — قريب", "Surveys — soon")}</div>
+          <div class="offer-meta">${L(lang, "بنربط شبكة الاستبيانات. مش جاهز لسه، ومش هنقول إنه جاهز.", "We are wiring up the survey panel. Not ready yet, and we will not pretend it is.")}</div></div>
+          <div class="offer-reward">—</div>
+        </div>`}
     <a class="offer" href="/withdraw">
       <div><div class="offer-title">${L(lang, "اطلب سحب", "Request a payout")}</div>
       <div class="offer-meta">${payoutsOpen ? L(lang, `الحد الأدنى ${egp(min)} جنيه`, `Minimum ${egp(min)} EGP`) : L(lang, "السحب لسه مقفول", "Withdrawals are not open yet")}</div></div>
@@ -2696,8 +2715,12 @@ function offersWallPage(stats, lang = "ar") {
     ${stats.wallOpen
       ? `<a href="/offers/wall"><button type="button">${L(lang, "افتح الاستبيانات", "Open the surveys")}</button></a>`
       : `<div class="hint" style="margin-top:12px">${L(lang,
-          "الحائط لسه بيتجهز. بنربط شبكة الاستبيانات، وأول ما يفتح هتلاقيه هنا. في الوقت ده تقدر تستلم مكافأتك اليومية وتدعو أصحابك.",
-          "The wall is still being wired up. As soon as it opens you will find it here. Until then you can collect your daily reward and invite friends.")}</div>`}
+          "الحائط لسه بيتجهز. بنربط شبكة الاستبيانات، وأول ما يفتح هتلاقيه هنا. في الوقت ده تقدر تستلم مكافأتك اليومية وتلعب وتدعو أصحابك.",
+          "The wall is still being wired up. As soon as it opens you will find it here. Until then you can collect your daily reward, play, and invite friends.")}</div>
+        <p style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap">
+          <a href="/daily" style="flex:1 1 130px"><button type="button">${L(lang, "استلم مكافأة النهاردة", "Claim today's reward")}</button></a>
+          <a href="/play" style="flex:1 1 130px"><button type="button">${L(lang, "العب لعبة", "Play a game")}</button></a>
+        </p>`}
   </div>
   ${rateStrip(lang)}
   <div class="card">
