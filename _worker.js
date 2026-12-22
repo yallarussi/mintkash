@@ -756,12 +756,18 @@ const methodLabel = (m, lang) => (m === "instapay" ? L(lang, "إنستاباي",
   : m === "fawry" ? L(lang, "فوري", "Fawry") : m);
 
 // ---------------------------------------------------------------- pages
-const shell = (title, body, extraHead = "", lang = "ar") => `<!DOCTYPE html>
+// Every app screen is built here. Cloudflare Web Analytics rides along by default, with the same
+// token the marketing site uses, because "zero visits" on the app was zero instrument, not zero
+// people: the first real signup on 22 December was invisible. Two screens opt out with
+// { analytics: false }: /admin (the operator's own visits are not user data) and nothing else.
+const BEACON = `<script defer src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token":"cc17feb7e5a2454683400b998316a971"}'></script>`;
+const shell = (title, body, extraHead = "", lang = "ar", opts = {}) => `<!DOCTYPE html>
 <html lang="${lang}" dir="${dirOf(lang)}"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${title}</title>
 <link rel="manifest" href="/manifest.webmanifest">
 <meta name="theme-color" content="#0A8A5F">
+${opts.analytics === false ? "" : BEACON}
 <link rel="apple-touch-icon" href="/icons/icon-192.png">
 <link rel="preconnect" href="https://mintkash.com" crossorigin>
 <link rel="preload" href="https://mintkash.com/assets/fonts/plex-arabic-700.woff2" as="font" type="font/woff2" crossorigin>
@@ -2043,7 +2049,7 @@ async function handleAdmin(env, request, url) {
     .filter((p) => p[0] === "mk_admin")
     .map((p) => decodeURIComponent(p.slice(1).join("=") || ""))[0] || "";
   const token = request.headers.get("X-Admin-Token") || cookieToken || qsToken;
-  if (!env.ADMIN_TOKEN || token !== env.ADMIN_TOKEN) return html(shell("لوحة الإدارة", `<div class="card">مش مسموح.</div>`), 403);
+  if (!env.ADMIN_TOKEN || token !== env.ADMIN_TOKEN) return html(shell("لوحة الإدارة", `<div class="card">مش مسموح.</div>`, "", "ar", { analytics: false }), 403);
   if (qsToken) return new Response(null, { status: 303, headers: { Location: "/admin", "Set-Cookie": `mk_admin=${encodeURIComponent(qsToken)}; Path=/admin; HttpOnly; Secure; SameSite=Strict; Max-Age=43200` } });
 
   await ensureSchema(env.DB);
@@ -2249,7 +2255,7 @@ async function handleAdmin(env, request, url) {
     <h2 style="font-size:18px;margin:16px 0 10px">آخر مدفوعات</h2>
     <div class="card">${paidList}</div>
     <h2 style="font-size:18px;margin:16px 0 10px">رفض مسجل (تسجيل / إحالة / إثبات)</h2>
-    <div class="card">${refusedList}</div>`));
+    <div class="card">${refusedList}</div>`, "", "ar", { analytics: false }));
 }
 
 

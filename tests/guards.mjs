@@ -752,6 +752,25 @@ section("the words cannot drift back");
     /مفيش إعلانات في التطبيق/.test(worker) && /No ads in the app/.test(worker));
 }
 
+// --------------------------------------------------- 12. the app is measured, the admin is not
+{
+  section("analytics: every app screen carries the beacon, the admin panel does not");
+  const h = makeEnv();
+  const u = await newUser(h, "bc");
+  const app = await h.call("/app", { jar: u.jar });
+  const beacon = (t) => (t.match(/cloudflareinsights/g) || []).length;
+  check("/app carries the Cloudflare beacon once", beacon(app.text) === 1, `count ${beacon(app.text)}`);
+  // A visitor with no session lands on the app's own home; a signed-in one is redirected (303, no
+  // body), so the check has to be the anonymous request a new person actually makes.
+  const home = await h.call("/");
+  check("the app home carries it for a visitor with no session",
+    home.status === 200 && beacon(home.text) === 1, `status ${home.status} count ${beacon(home.text)}`);
+  const admin = await h.call("/admin", { headers: { "x-admin-token": h.env.ADMIN_TOKEN } });
+  check("the admin panel renders without it", admin.status === 200 && beacon(admin.text) === 0,
+    `status ${admin.status} count ${beacon(admin.text)}`);
+  h.close();
+}
+
 console.log(`\n${checks - failures}/${checks} guard checks passed`);
 if (failures) { console.log("\nFAILED: a guard does not hold. Do not deploy."); process.exit(1); }
 console.log("\nOK: every guard refuses what it should, and says why.");
