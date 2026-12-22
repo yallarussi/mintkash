@@ -2994,14 +2994,23 @@ async function handleHealth(env) {
     out.db.ms = Date.now() - started;
     const ev = await env.DB.prepare("SELECT MAX(created_at) AS t FROM events WHERE name='tr_postback'").first();
     const cr = await env.DB.prepare("SELECT MAX(created_at) AS t FROM surveys").first();
+    // Two user counts, both named so nobody has to guess: `users` is real people (qa accounts are
+    // excluded), `usersAll` is every row. On 22 December the deploy lane read 3 and this endpoint
+    // read 1 and both were right - the difference was two qa accounts - but two numbers with one
+    // name is how a correct system starts looking broken.
     const c = await env.DB.prepare(
       "SELECT (SELECT COUNT(*) FROM users WHERE COALESCE(status,'active')<>'qa') AS users, " +
+      "(SELECT COUNT(*) FROM users) AS usersAll, " +
+      "(SELECT COUNT(*) FROM users WHERE COALESCE(status,'active')='qa') AS qaUsers, " +
       "(SELECT COUNT(*) FROM surveys) AS surveys, " +
       "(SELECT COUNT(*) FROM withdrawals WHERE status IN ('requested','pending')) AS openPayouts"
     ).first();
     out.lastPostbackAt = (ev && ev.t) || null;
     out.lastCreditAt = (cr && cr.t) || null;
-    out.counts = { users: c.users || 0, surveys: c.surveys || 0, openPayouts: c.openPayouts || 0 };
+    out.counts = {
+      users: c.users || 0, usersAll: c.usersAll || 0, qaUsers: c.qaUsers || 0,
+      surveys: c.surveys || 0, openPayouts: c.openPayouts || 0,
+    };
     try {
       const since = new Date(Date.now() - 24 * 3600_000).toISOString();
       const r = await env.DB.prepare(
