@@ -3005,7 +3005,11 @@ async function handleHealth(env) {
     try {
       const since = new Date(Date.now() - 24 * 3600_000).toISOString();
       const r = await env.DB.prepare(
-        "SELECT name, COUNT(*) AS c FROM events WHERE name LIKE 'tr_postback%' AND created_at >= ? GROUP BY name"
+        // GLOB, not LIKE: LIKE is case-insensitive in SQLite, so the planner cannot use the
+        // (name, created_at) index and every health call scanned the whole index instead — 486 rows
+        // a call on production for a 24-hour tally of a few hundred rows. GLOB on lowercase names is
+        // case-sensitive, so it becomes a range search on the same index and reads only what matches.
+        "SELECT name, COUNT(*) AS c FROM events WHERE name GLOB 'tr_postback*' AND created_at >= ? GROUP BY name"
       ).bind(since).all();
       const tally = {};
       for (const row of (r.results || [])) {
