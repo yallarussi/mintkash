@@ -56,6 +56,11 @@ const LIMITS = {
     ipCapPerDay: 15,         // CGNAT puts many real people behind one address; 5 refused them at scale
     codePerAccountHour: 6,
     codePerIpHour: 12,
+    // A login code goes to the address already on the account, so the network ceiling protects
+    // nothing there that the per-account ceiling does not. But "nothing" is not "no number": one
+    // address asking for codes on many accounts is noise that can turn into abuse, so the login path
+    // keeps a ceiling of its own, sized so that no real person on a carrier CGNAT can reach it.
+    codePerIpHourLogin: 60,
     codeCooldownSec: 60,
     verifyFailsPerHour: 10,
     verifyAttemptsPerCode: 5,
@@ -106,6 +111,7 @@ function limits(env = {}) {
       ipCapPerDay: num(env.SIGNUP_IP_CAP, LIMITS.signup.ipCapPerDay),
       codePerAccountHour: num(env.CODE_PER_ACCOUNT_HOUR, LIMITS.signup.codePerAccountHour),
       codePerIpHour: num(env.CODE_PER_IP_HOUR, LIMITS.signup.codePerIpHour),
+      codePerIpHourLogin: num(env.CODE_PER_IP_HOUR_LOGIN, LIMITS.signup.codePerIpHourLogin),
     },
     surveys: {
       ...LIMITS.surveys,
@@ -1670,13 +1676,19 @@ async function handleSignup(env, request, lang = "ar") {
   // and on CGNAT (which is most of Egypt) one address is thousands of real people. Counting logins
   // here locked real users out of their own accounts. The per-account ceiling above still stops
   // anyone flooding one inbox.
+  // Both paths keep a ceiling; only the number differs. An unverified account is still opening
+  // itself, so the network ceiling stays tight (12/hour). A verified account is signing in, where the
+  // per-account ceiling (6/hour) and the 60-second cooldown are the real guards, so its network
+  // ceiling is 60/hour: high enough that no real person on a carrier CGNAT reaches it, low enough
+  // that one address cannot quietly ask for codes on account after account.
   const established = !!(account && Number(account.email_verified) === 1);
-  if (!established) {
+  const ipCap = established ? lim.signup.codePerIpHourLogin : perIpCap;
+  if (ipCap > 0) {
     const perIp = await env.DB.prepare(
       "SELECT COUNT(*) AS c FROM email_codes c JOIN users u ON u.id=c.user_id WHERE u.signup_ip=? AND c.created_at>=?"
     ).bind(ip, hourAgo).first();
-    if ((perIp && perIp.c ? perIp.c : 0) >= perIpCap) {
-      await logEvent(env, userId, "code_refused", { reason: "ip_cap", ip, count: perIp.c, cap: perIpCap, scope: "unverified" });
+    if ((perIp && perIp.c ? perIp.c : 0) >= ipCap) {
+      await logEvent(env, userId, "code_refused", { reason: "ip_cap", ip, count: perIp.c, cap: ipCap, scope: established ? "login" : "unverified" });
       return err("طلبات كتير من الشبكة دي. جرّب بعد شوية.", "Too many requests from this network. Try again a little later.", 429);
     }
   }

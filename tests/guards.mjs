@@ -238,6 +238,56 @@ const credit = (h, userId, points) =>
   h.close();
 }
 
+// ------------------------------------------------- 2b0. the login ceiling is a number, not a hole
+{
+  section("login codes: the network ceiling exists and is sized for CGNAT (60/hour), not removed");
+  const h = makeEnv();
+  const NET = "41.65.200.9";
+  const u1 = await newUser(h, "lc1");
+  const u2 = await newUser(h, "lc2");
+  h.db.raw.prepare("DELETE FROM email_codes WHERE user_id IN (?,?)").run(u1.id, u2.id);
+  h.db.raw.prepare("UPDATE users SET signup_ip=? WHERE id IN (?,?)").run(NET, u1.id, u2.id);
+
+  const seed = (n) => {
+    const hourAgo = new Date(Date.now() - 30 * 60_000).toISOString();
+    for (let i = 0; i < n; i++) {
+      h.db.raw.prepare("INSERT INTO users(email,phone,email_verified,created_at,signup_ip) VALUES(?,?,1,?,?)")
+        .run(`lc-other${i}-${uniq()}@mintkash.test`, "011" + rnd(8), hourAgo, NET);
+      const uid = h.one("SELECT id FROM users ORDER BY id DESC LIMIT 1").id;
+      h.db.raw.prepare("INSERT INTO email_codes(user_id,code_hash,expires_at,used,attempts,created_at) VALUES(?,?,?,0,0,?)")
+        .run(uid, "x".repeat(64), new Date(Date.now() + 600000).toISOString(), hourAgo);
+    }
+  };
+  const askLogin = (u) => h.call("/api/signup", {
+    method: "POST", form: { email: u.email, phone: u.phone, "cf-turnstile-response": "" }, ip: NET,
+  });
+
+  // 59 codes on the network: under 60, so a verified account signs in. At the old ceiling of 12 this
+  // same request is a 429 - which is what a real person on a carrier CGNAT was getting.
+  seed(59);
+  const under = await askLogin(u1);
+  check("a verified account signs in with 59 codes already on its network", under.status === 200,
+    `status ${under.status} ${under.text.slice(0, 80)}`);
+
+  // One more (60 total): the ceiling is a ceiling, not a removed check.
+  seed(1);
+  const over = await askLogin(u2);
+  check("the 61st code on one network is refused for a login too", over.status === 429,
+    `status ${over.status} ${over.text.slice(0, 80)}`);
+  const refused = h.one("SELECT meta FROM events WHERE name='code_refused' ORDER BY id DESC LIMIT 1");
+  const meta = refused ? JSON.parse(refused.meta) : {};
+  check("the refusal records cap 60 and the login scope", meta.cap === 60 && meta.scope === "login",
+    JSON.stringify(meta).slice(0, 120));
+
+  // A new signup from that network is still refused by the signup ceiling (15/day), which is a
+  // different number for a different thing.
+  const fresh = await h.call("/api/signup", {
+    method: "POST", form: { email: `fresh-${uniq()}@mintkash.test`, phone: "012" + rnd(8), "cf-turnstile-response": "" }, ip: NET,
+  });
+  check("a new signup from that network is still refused", fresh.status === 429, `status ${fresh.status}`);
+  h.close();
+}
+
 // ------------------------------------------------------------------ 2b1. signing in is not a signup
 {
   section("login codes: the network ceiling does not lock people out of their own accounts");
