@@ -53,7 +53,7 @@ const LIMITS = {
     // line, and the account that would be the third on one device is refused AND recorded so a human
     // sees it instead of it vanishing.
     deviceCap: 2,
-    ipCapPerDay: 5,          // deliberately loose: CGNAT puts many real people behind one address
+    ipCapPerDay: 15,         // CGNAT puts many real people behind one address; 5 refused them at scale
     codePerAccountHour: 6,
     codePerIpHour: 12,
     codeCooldownSec: 60,
@@ -1665,12 +1665,20 @@ async function handleSignup(env, request, lang = "ar") {
     await logEvent(env, userId, "code_refused", { reason: "account_cap", ip, count: perAccount.c, cap: perAccountCap });
     return err("بعتنا كودات كتير على الحساب ده. جرّب بعد شوية.", "Too many codes for this account in the last hour. Try again a little later.", 429);
   }
-  const perIp = await env.DB.prepare(
-    "SELECT COUNT(*) AS c FROM email_codes c JOIN users u ON u.id=c.user_id WHERE u.signup_ip=? AND c.created_at>=?"
-  ).bind(ip, hourAgo).first();
-  if ((perIp && perIp.c ? perIp.c : 0) >= perIpCap) {
-    await logEvent(env, userId, "code_refused", { reason: "ip_cap", ip, count: perIp.c, cap: perIpCap });
-    return err("طلبات كتير من الشبكة دي. جرّب بعد شوية.", "Too many requests from this network. Try again a little later.", 429);
+  // The network ceiling is for people trying to open accounts in bulk, not for people signing in.
+  // A login code goes to the address already on the account: knowing the network gets you nothing,
+  // and on CGNAT (which is most of Egypt) one address is thousands of real people. Counting logins
+  // here locked real users out of their own accounts. The per-account ceiling above still stops
+  // anyone flooding one inbox.
+  const established = !!(account && Number(account.email_verified) === 1);
+  if (!established) {
+    const perIp = await env.DB.prepare(
+      "SELECT COUNT(*) AS c FROM email_codes c JOIN users u ON u.id=c.user_id WHERE u.signup_ip=? AND c.created_at>=?"
+    ).bind(ip, hourAgo).first();
+    if ((perIp && perIp.c ? perIp.c : 0) >= perIpCap) {
+      await logEvent(env, userId, "code_refused", { reason: "ip_cap", ip, count: perIp.c, cap: perIpCap, scope: "unverified" });
+      return err("طلبات كتير من الشبكة دي. جرّب بعد شوية.", "Too many requests from this network. Try again a little later.", 429);
+    }
   }
 
   const code = preCode || String(Math.floor(100000 + Math.random() * 900000));
@@ -3059,6 +3067,20 @@ async function handleHealth(env) {
       hourlyCount: lim.surveys.maxPerHour,
     };
     out.limits = lim;
+    // Refusals in the last 24 hours, one index seek each. A ceiling that closes on a real person is
+    // invisible unless something counts it, and the watcher cannot read D1: this is how the first
+    // refusal becomes a line in the report instead of a complaint nobody hears.
+    try {
+      const since = new Date(Date.now() - 24 * 3600_000).toISOString();
+      const refusals = {};
+      for (const name of ["signup_refused", "code_refused", "withdraw_refused", "credit_refused", "referral_held"]) {
+        const row = await env.DB.prepare("SELECT COUNT(*) AS c FROM events WHERE name=? AND created_at >= ?")
+          .bind(name, since).first();
+        refusals[name] = (row && row.c) || 0;
+      }
+      out.refusals24h = refusals;
+    } catch (_) {}
+
     // The network picture, so turning the block on is a decision with numbers behind it: how many
     // wall sessions came from a hosting or VPN network in the last seven days, and how many of those
     // would have been refused.

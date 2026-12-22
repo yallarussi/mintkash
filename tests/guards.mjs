@@ -238,6 +238,35 @@ const credit = (h, userId, points) =>
   h.close();
 }
 
+// ------------------------------------------------------------------ 2b1. signing in is not a signup
+{
+  section("login codes: the network ceiling does not lock people out of their own accounts");
+  const h = makeEnv();
+  const a = await newUser(h, "login");
+  // Twelve other codes from the same address in the last hour: a busy shared network (CGNAT), which
+  // is normal in Egypt. The account is verified, so signing in must still work.
+  const hourAgo = new Date(Date.now() - 30 * 60_000).toISOString();
+  for (let i = 0; i < 15; i++) {
+    h.db.raw.prepare("INSERT INTO users(email,phone,email_verified,created_at,signup_ip) VALUES(?,?,1,?,?)")
+      .run(`other${i}-${uniq()}@mintkash.test`, "010" + rnd(8), hourAgo, "41.65.200.1");
+    const uid = h.one("SELECT id FROM users ORDER BY id DESC LIMIT 1").id;
+    h.db.raw.prepare("INSERT INTO email_codes(user_id,code_hash,expires_at,used,attempts,created_at) VALUES(?,?,?,0,0,?)")
+      .run(uid, "x".repeat(64), new Date(Date.now() + 600000).toISOString(), hourAgo);
+  }
+  const login = await h.call("/api/signup", {
+    method: "POST", form: { email: a.email, phone: a.phone, "cf-turnstile-response": "" }, ip: "41.65.200.1",
+  });
+  check("a verified account can still get a login code from a busy address",
+    login.status === 200 && /name="code"|\*\*\*@/.test(login.text), `status ${login.status} ${login.text.slice(0, 90)}`);
+
+  // A brand-new signup from that same address is still refused: the ceiling exists for that.
+  const fresh = await h.call("/api/signup", {
+    method: "POST", form: { email: `fresh-${uniq()}@mintkash.test`, phone: "010" + rnd(8), "cf-turnstile-response": "" }, ip: "41.65.200.1",
+  });
+  check("a new signup from that address is still refused by the network ceiling", fresh.status === 429, `status ${fresh.status}`);
+  h.close();
+}
+
 // ------------------------------------------------------------------ 2b2. a failed code says why
 {
   section("the code screen: a wrong or spent code says what happened, it does not come back empty");
@@ -413,6 +442,9 @@ const credit = (h, userId, points) =>
   const health = await h.call("/api/health");
   const lim = health.json && health.json.limits;
   check("health reports the resolved limits", !!lim && !!lim.surveys && !!lim.withdrawals, JSON.stringify(lim).slice(0, 160));
+  check("health counts the refusals, so a ceiling that closes on someone is visible",
+    !!health.json.refusals24h && typeof health.json.refusals24h.signup_refused === "number",
+    JSON.stringify(health.json.refusals24h));
 
   await credit(h, a.id, 10);
   await credit(h, a.id, 10);
