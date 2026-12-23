@@ -66,9 +66,36 @@ for p in files:
         if '_ops' not in seg:
             nocookie.append(p)
 
-bad = raw + multi + nocookie + missing + exempt_with_beacon + exempt_no_reason
+# شاشات التطبيق اللي بيبنيها _worker.js: صفحات الاعتماد والسحب ممنوع يبقى فيها بيكن.
+worker_bad = []
+WORKER = '_worker.js'
+CREDENTIAL_SCREENS = ('function signupPage', 'function verifyPage', 'function verifyNotice', 'function withdrawPage')
+if os.path.exists(WORKER):
+    src = open(WORKER, encoding='utf-8').read()
+    for fn in CREDENTIAL_SCREENS:
+        i = src.find(fn)
+        if i < 0:
+            worker_bad.append(f'{fn} not found in {WORKER}')
+            continue
+        start = src.index('{', i)
+        depth, j = 0, start
+        while j < len(src):
+            if src[j] == '{':
+                depth += 1
+            elif src[j] == '}':
+                depth -= 1
+                if depth == 0:
+                    break
+            j += 1
+        body = src[start:j + 1]
+        if 'analytics: false' not in body:
+            worker_bad.append(f'{fn}: no analytics: false')
+
+bad = raw + multi + nocookie + missing + exempt_with_beacon + exempt_no_reason + worker_bad
 print(f'files={len(files)} fragments={fragments} pages={len(files)-fragments} guarded={guarded} raw={len(raw)} multi={len(multi)} nocookie={len(nocookie)} missing={len(missing)} exempt={len(exempt)} exempt_with_beacon={len(exempt_with_beacon)} exempt_no_reason={len(exempt_no_reason)}')
 for label, lst in (('RAW', raw), ('MULTI', multi), ('NOCOOKIE', nocookie), ('MISSING', missing), ('EXEMPT-BUT-HAS-BEACON', exempt_with_beacon), ('EXEMPT-NO-REASON', exempt_no_reason)):
     for p in lst[:5]:
         print(' ', label, p)
+for b in worker_bad[:5]:
+    print('  WORKER', b)
 sys.exit(1 if bad else 0)
