@@ -15,10 +15,32 @@ ROOT = sys.argv[1] if len(sys.argv) > 1 and not sys.argv[1].startswith('-') else
 os.chdir(ROOT)
 
 MARK = '<!-- analytics (guarded) -->'
+EXEMPT_FILE = 'scripts/analytics-exempt.txt'
+
+
+def load_exempt():
+    """مسار -> سبب. صفحة مستثناة معناها: ممنوع يبقى فيها بيكن أصلاً."""
+    out = {}
+    try:
+        for raw in open(EXEMPT_FILE, encoding='utf-8'):
+            line = raw.strip()
+            if not line or line.startswith('#'):
+                continue
+            parts = line.split('\t')
+            if len(parts) < 2 or not parts[1].strip():
+                print(f'EXEMPT-WITHOUT-REASON {parts[0]}')
+                out[parts[0]] = None
+                continue
+            out[parts[0].strip()] = parts[1].strip()
+    except FileNotFoundError:
+        pass
+    return out
 RAW = re.compile(r'<script[^>]*src=[\'"]https://static\.cloudflareinsights\.com/beacon\.min\.js', re.S)
 
+exempt = load_exempt()
 files = [p for p in glob.glob('**/*.html', recursive=True) if not p.startswith('.git')]
 raw, multi, nocookie, missing, guarded, fragments = [], [], [], [], 0, 0
+exempt_with_beacon, exempt_no_reason, seen_exempt = [], [k for k, v in exempt.items() if v is None], set()
 for p in files:
     s = open(p, encoding='utf-8').read()
     if '</head>' not in s:      # قطعة HTML مش صفحة كاملة: مالهاش رأس تحمل فيه سكربت
@@ -29,6 +51,13 @@ for p in files:
         raw.append(p)
     if n_mark > 1:
         multi.append(p)
+    rel = p[2:] if p.startswith('./') else p
+    is_exempt = rel in exempt or rel.rstrip('/') + '/index.html' in exempt
+    if is_exempt:
+        seen_exempt.add(rel)
+        if n_mark or RAW.search(s):
+            exempt_with_beacon.append(p)
+        continue
     if n_mark == 0:
         missing.append(p)
     if n_mark == 1:
@@ -37,9 +66,9 @@ for p in files:
         if '_ops' not in seg:
             nocookie.append(p)
 
-bad = raw + multi + nocookie + missing
-print(f'files={len(files)} fragments={fragments} pages={len(files)-fragments} guarded={guarded} raw={len(raw)} multi={len(multi)} nocookie={len(nocookie)} missing={len(missing)}')
-for label, lst in (('RAW', raw), ('MULTI', multi), ('NOCOOKIE', nocookie), ('MISSING', missing)):
+bad = raw + multi + nocookie + missing + exempt_with_beacon + exempt_no_reason
+print(f'files={len(files)} fragments={fragments} pages={len(files)-fragments} guarded={guarded} raw={len(raw)} multi={len(multi)} nocookie={len(nocookie)} missing={len(missing)} exempt={len(exempt)} exempt_with_beacon={len(exempt_with_beacon)} exempt_no_reason={len(exempt_no_reason)}')
+for label, lst in (('RAW', raw), ('MULTI', multi), ('NOCOOKIE', nocookie), ('MISSING', missing), ('EXEMPT-BUT-HAS-BEACON', exempt_with_beacon), ('EXEMPT-NO-REASON', exempt_no_reason)):
     for p in lst[:5]:
         print(' ', label, p)
 sys.exit(1 if bad else 0)

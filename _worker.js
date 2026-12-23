@@ -759,7 +759,9 @@ const methodLabel = (m, lang) => (m === "instapay" ? L(lang, "إنستاباي",
 // Every app screen is built here. Cloudflare Web Analytics rides along by default, with the same
 // token the marketing site uses, because "zero visits" on the app was zero instrument, not zero
 // people: the first real signup on 22 December was invisible. Two screens opt out with
-// { analytics: false }: /admin (the operator's own visits are not user data) and nothing else.
+// { analytics: false }: /admin (the operator's own visits are not user data), and every screen that
+// takes credentials or payment details - signup, the code screens, and the withdraw form. No analytics
+// script runs on a page where someone types a code, a password or a payout number.
 const BEACON = `<script defer src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token":"cc17feb7e5a2454683400b998316a971"}'></script>`;
 const shell = (title, body, extraHead = "", lang = "ar", opts = {}) => `<!DOCTYPE html>
 <html lang="${lang}" dir="${dirOf(lang)}"><head>
@@ -1013,7 +1015,7 @@ function signupPage(msg = "", siteKey = "", closed = false, lang = "ar") {
   </div>
   <div class="hint" style="margin-top:16px">${L(lang, "<b>قبل ما تسجّل:</b> أول سحب من 50 جنيه، وبعد كده من 100 جنيه، سحبة واحدة كل 24 ساعة، وبحد أقصى 4000 جنيه في 30 يوم، على إنستاباي أو فودافون كاش. ومفيش أي فلوس بتدفعها إنت في أي خطوة.", "<b>Before you sign up:</b> your first payout is from 50 EGP, then from 100 EGP, one payout per 24 hours, up to 4,000 EGP in 30 days, by InstaPay or Vodafone Cash. You never pay us anything at any step.")}</div>
   <p class="muted" style="margin-top:16px">${L(lang, "بالتسجيل إنت موافق على", "By signing up you accept the")} <a href="/terms">${L(lang, "الشروط", "terms")}</a> ${L(lang, "و", "and")} <a href="/privacy">${L(lang, "الخصوصية", "privacy policy")}</a>.</p>
-  `, "", lang);
+  `, "", lang, { analytics: false });
 }
 
 // Someone who knows a number but not its account should not learn the address from us.
@@ -1033,7 +1035,7 @@ function verifyNotice(lang, ar, en, href = "/signup", labelAr = "رجوع للت
     <h2 style="font-size:19px;margin-bottom:8px">${L(lang, "الكود", "The code")}</h2>
     <p class="muted">${L(lang, ar, en)}</p>
     <p style="margin-top:14px"><a href="${href}" style="display:inline-block;background:var(--mint-deep);color:#fff;padding:12px 18px;border-radius:12px;text-decoration:none;font-weight:800">${L(lang, labelAr, labelEn)}</a></p>
-  </div>`, "", lang);
+  </div>`, "", lang, { analytics: false });
 }
 
 function verifyPage(email, devCode = "", lang = "ar", postEmail = email) {
@@ -1049,7 +1051,7 @@ function verifyPage(email, devCode = "", lang = "ar", postEmail = email) {
       <input name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required autofocus>
       <button type="submit">${L(lang, "تأكيد ودخول", "Confirm and sign in")}</button>
     </form>
-  </div>`, "", lang);
+  </div>`, "", lang, { analytics: false });
 }
 
 function dashboardPage(u, stats, withdrawals, daily, env, tasks, lang = "ar") {
@@ -2432,7 +2434,7 @@ function withdrawPage(stats, list, msg = "", ok = false, lang = "ar") {
   <div class="card">
     <h3 style="font-size:15px;margin-bottom:8px">${L(lang, "طلباتك", "Your requests")}</h3>
     ${rows || `<p class="muted">${L(lang, "مفيش طلبات سحب لسه.", "No payout requests yet.")}</p>`}
-  </div>`, "", lang);
+  </div>`, "", lang, { analytics: false });
 }
 
 // ---------------------------------------------------------------- screens 3-5
