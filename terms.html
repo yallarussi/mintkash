@@ -13,7 +13,24 @@
   .box{background:#FFFDF6;border:1px solid #F0E3BE;border-radius:14px;padding:16px 18px;margin:18px 0;font-size:14.5px;color:#5A4A1F}
   a{color:var(--mint-deep)}
   ul{padding-inline-start:22px}
-</style></head>
+</style><!-- analytics (guarded) -->
+<script>
+(function () {
+  try {
+    if (/(?:^|;\s*)(?:mk_ops|emt_ops|yr_ops)=1(?:;|$)/.test(document.cookie)) return;
+    if (/[?&]ops=1(?:&|$)/.test(location.search)) {
+      document.cookie = 'mk_ops=1;path=/;max-age=31536000;samesite=lax';
+      return;
+    }
+  } catch (e) { /* كوكيز مقفولة: نعدّ عادي */ }
+  var s = document.createElement('script');
+  s.src = 'https://static.cloudflareinsights.com/beacon.min.js';
+  s.setAttribute('data-cf-beacon', '{"token": "cc17feb7e5a2454683400b998316a971"}');
+  s.defer = true;
+  document.head.appendChild(s);
+})();
+</script>
+</head>
 <body><div class="wrap">
 <p class="muted"><a href="/">رجوع لـ MintKash</a></p>
 <h1>شروط الاستخدام</h1>

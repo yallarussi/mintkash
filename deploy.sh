@@ -222,6 +222,12 @@ deploy_site() {
   check_site_copy
   verify_artifact "$SITE_DIST" site
 
+  # A page with no guarded beacon counts our own browsers as real visitors, and a page with none at all
+  # counts nobody. Both fail here, before anything uploads.
+  say "analytics guard on every page"
+  python3 "$(cd "$(dirname "$0")" && pwd)/scripts/gate_ops_guard.py" "$SITE_DIST" \
+    || { red "a page has no guarded beacon, a raw one, or two of them; nothing uploaded"; exit 1; }
+
   # Basel's decision on 2026-12-21 13:16, in his own words: no ad is blocked, every creative runs, on
   # every site. The unit is expected on the pages that should carry one, and the check fails if it is
   # missing or doubled. AD_EXPECT=none ships a site deliberately without ads.
