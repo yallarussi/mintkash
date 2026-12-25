@@ -771,6 +771,120 @@ section("the words cannot drift back");
   h.close();
 }
 
+// ---------------------- 13. the stale-hold sweep runs once an hour, not once per page load
+{
+  section("release sweep: once an hour, not on every page load, and it still releases");
+  const h = makeEnv({ TR_MAX_POINTS: "100000", TR_DAILY_POINTS_CAP: "500000" });
+  const u = await newUser(h, "rel");
+  await credit(h, u.id, 5200);
+  await h.call("/api/withdraw", {
+    method: "POST", jar: u.jar,
+    form: { amount: "50", method: "instapay", wallet: `${u.phone}@instapay`, full_name: "Release Test" },
+  });
+  const row = h.one("SELECT * FROM withdrawals ORDER BY id DESC LIMIT 1");
+  check("the payout is waiting for review", row && row.status === "review", row && row.status);
+  const admin = (form) => h.call("/admin", form
+    ? { method: "POST", headers: { "x-admin-token": h.env.ADMIN_TOKEN }, form }
+    : { headers: { "x-admin-token": h.env.ADMIN_TOKEN } });
+  await admin({ action: "approve", id: String(row.id) });
+  check("and it is approved", h.one("SELECT status FROM withdrawals WHERE id=?", row.id).status === "approved");
+
+  const markerValue = () => (h.one("SELECT value FROM meta WHERE key='last_release_run'") || {}).value;
+  const setMarker = (ms) => h.db.raw.prepare(
+    "INSERT INTO meta(key,value) VALUES('last_release_run',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(String(ms));
+  const ageRow = (id) => h.db.raw.prepare("UPDATE withdrawals SET reviewed_at=? WHERE id=?").run(new Date(Date.now() - 8 * 86400_000).toISOString(), id);
+  const releasedRows = (id) => h.one("SELECT COUNT(*) AS c FROM withdrawal_reviews WHERE withdrawal_id=? AND action='released'", id).c;
+  const status = (id) => h.one("SELECT status FROM withdrawals WHERE id=?", id).status;
+
+  // An approval nobody paid, older than the release window: exactly what the sweep exists for.
+  ageRow(row.id);
+  const before = markerValue();
+  const panel = await admin();
+  check("the admin panel still loads inside the hour", panel.status === 200, `status ${panel.status}`);
+  check("and that page load releases nothing", status(row.id) === "approved", "the sweep ran inside the hour");
+  check("it writes nothing either: the marker is untouched", markerValue() === before, `${before} -> ${markerValue()}`);
+
+  // Past the hour, the same page load is allowed to sweep.
+  setMarker(Date.now() - 2 * 3600_000);
+  await admin();
+  const after = h.one("SELECT status, fail_reason FROM withdrawals WHERE id=?", row.id);
+  check("an hour later the stale hold is released", after.status === "failed", after.status);
+  check("the release says why, in the user's language", /اتفك الحجز/.test(after.fail_reason || ""), after.fail_reason);
+  check("the decision is written down as a system action", releasedRows(row.id) === 1, `reviews ${releasedRows(row.id)}`);
+  check("the run is recorded", h.one("SELECT COUNT(*) AS c FROM events WHERE name='withdraw_release_sweep'").c === 1);
+
+  // A second stale hold that appears after that run waits for the next hour, not this one.
+  h.db.raw.prepare("UPDATE withdrawals SET status='approved', decided_at=NULL, fail_reason=NULL WHERE id=?").run(row.id);
+  ageRow(row.id);
+  const beforeThird = markerValue();
+  await admin();
+  check("a second stale hold inside the same hour is left alone", status(row.id) === "approved");
+  check("and that page load wrote nothing either", markerValue() === beforeThird, `${beforeThird} -> ${markerValue()}`);
+
+  // The other call site is the withdrawal request itself, and it honours the same gate.
+  setMarker(Date.now() - 2 * 3600_000);
+  await h.call("/api/withdraw", {
+    method: "POST", jar: u.jar,
+    form: { amount: "50", method: "instapay", wallet: `${u.phone}@instapay`, full_name: "Release Test" },
+  });
+  check("a withdrawal request past the hour sweeps before it counts the balance", status(row.id) === "failed", status(row.id));
+  h.close();
+}
+
+// --------------- 14. one bad row in the release sweep must not swallow the rest, or hide a release
+{
+  section("release sweep: a row that throws is recorded, the others still go through");
+  const h = makeEnv({ TR_MAX_POINTS: "100000", TR_DAILY_POINTS_CAP: "500000" });
+  const rows = [];
+  for (const tag of ["r1", "r2", "r3"]) {
+    const u = await newUser(h, tag);
+    await credit(h, u.id, 5200);
+    await h.call("/api/withdraw", {
+      method: "POST", jar: u.jar,
+      form: { amount: "50", method: "instapay", wallet: `${u.phone}@instapay`, full_name: "Row " + tag },
+    });
+    const row = h.one("SELECT * FROM withdrawals ORDER BY id DESC LIMIT 1");
+    await h.call("/admin", { method: "POST", headers: { "x-admin-token": h.env.ADMIN_TOKEN }, form: { action: "approve", id: String(row.id) } });
+    h.db.raw.prepare("UPDATE withdrawals SET reviewed_at=? WHERE id=?").run(new Date(Date.now() - 8 * 86400_000).toISOString(), row.id);
+    rows.push(row);
+  }
+  check("three approvals are sitting stale", h.one("SELECT COUNT(*) AS c FROM withdrawals WHERE status='approved'").c === 3);
+
+  // The second review insert throws. The first and third must still be released, and the one that
+  // threw must not disappear: the UPDATE before it already lifted that hold.
+  const realPrepare = h.env.DB.prepare.bind(h.env.DB);
+  let inserts = 0;
+  h.env.DB.prepare = (sql) => {
+    const st = realPrepare(sql);
+    if (!/INSERT INTO withdrawal_reviews/.test(sql)) return st;
+    return {
+      bind: (...a) => {
+        const bound = st.bind(...a);
+        return { run: async () => { inserts += 1; if (inserts === 2) throw new Error("injected: review insert failed"); return bound.run(); } };
+      },
+    };
+  };
+  h.db.raw.prepare("INSERT INTO meta(key,value) VALUES('last_release_run',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(String(Date.now() - 2 * 3600_000));
+  const panel = await h.call("/admin", { headers: { "x-admin-token": h.env.ADMIN_TOKEN } });
+  check("a failing row does not take the admin panel down", panel.status === 200, `status ${panel.status}`);
+  const states = rows.map((r) => h.one("SELECT status FROM withdrawals WHERE id=?", r.id).status);
+  check("every stale hold is released, including the row that threw", states.every((x) => x === "failed"), states.join(","));
+  check("the row that threw did not fall back to approved", states[1] === "failed", states[1]);
+  const skip = h.one("SELECT meta FROM events WHERE name='withdraw_release_row_failed'");
+  const skipMeta = skip ? JSON.parse(skip.meta) : null;
+  check("the skipped row is recorded with its id and the error",
+    !!skipMeta && skipMeta.id === rows[1].id && /injected/.test(skipMeta.error || ""), skip && skip.meta);
+  check("the record says the money was already released", !!skipMeta && skipMeta.status === "failed", skip && skip.meta);
+  check("the other two were released and the user told", h.one("SELECT COUNT(*) AS c FROM events WHERE name='withdraw_released'").c === 2,
+    `released events ${h.one("SELECT COUNT(*) AS c FROM events WHERE name='withdraw_released'").c}`);
+  const sweepMeta = JSON.parse((h.one("SELECT meta FROM events WHERE name='withdraw_release_sweep' ORDER BY id DESC LIMIT 1") || {}).meta || "{}");
+  check("the sweep records itself with both counts", sweepMeta.released === 2 && sweepMeta.failed === 1, JSON.stringify(sweepMeta));
+  const markerNow = Number((h.one("SELECT value FROM meta WHERE key='last_release_run'") || {}).value || 0);
+  check("and the marker moved, so the next hour does not retry the broken row", markerNow > Date.now() - 60_000, String(markerNow));
+  h.env.DB.prepare = realPrepare;
+  h.close();
+}
+
 console.log(`\n${checks - failures}/${checks} guard checks passed`);
 if (failures) { console.log("\nFAILED: a guard does not hold. Do not deploy."); process.exit(1); }
 console.log("\nOK: every guard refuses what it should, and says why.");

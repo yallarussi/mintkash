@@ -1880,35 +1880,77 @@ const publicRef = (id) => `MK-${String(id).padStart(6, "0")}`;
 // so an approval older than RELEASE_AFTER_DAYS (7 by default) is released: the hold is lifted, the
 // decision is written down, and the user is told. No ledger row is written, because no money moved
 // at request time; what changes is the hold, and that is recorded in withdrawal_reviews + events.
+//
+// It runs at most once an hour, not on every request that reaches it. One of its two call sites is a
+// page load - GET /admin - and a GET that writes is a GET that turns a refresh into a write on
+// `withdrawals`; at real volume every panel load becomes a possible write and a possible lock. The
+// marker lives in `meta`; a request inside the hour reads one primary-key row and writes nothing.
+// The sweep is idempotent (the UPDATE carries `AND status='approved'`), so the rare double run after
+// a race costs a second pass and nothing else.
+// Next step, before real volume: move the call to a Cron Trigger (`[triggers] crons = ["0 * * * *"]`)
+// and drop both call sites, so no request can trigger it at all.
+const RELEASE_MIN_GAP_MS = 3600_000;
 async function releaseStaleApprovals(env) {
   const days = Number(env.RELEASE_AFTER_DAYS || 7);
   if (!Number.isFinite(days) || days <= 0) return 0;
-  const cutoff = new Date(Date.now() - days * 86400_000).toISOString();
+  const nowMs = Date.now();
+  const marker = await env.DB.prepare("SELECT value FROM meta WHERE key='last_release_run'").first();
+  const lastRun = marker ? Number(marker.value) : 0;
+  if (Number.isFinite(lastRun) && lastRun > 0 && nowMs - lastRun < RELEASE_MIN_GAP_MS) return 0;
+  const cutoff = new Date(nowMs - days * 86400_000).toISOString();
   const rows = await env.DB.prepare(
     "SELECT id,user_id,amount,public_ref,COALESCE(reviewed_at,created_at) AS since FROM withdrawals " +
     "WHERE status='approved' AND COALESCE(reviewed_at,created_at) < ? ORDER BY id LIMIT 200"
   ).bind(cutoff).all();
   let released = 0;
+  let failed = 0;
   for (const w of (rows && rows.results) || []) {
     const now = nowIso();
-    const daysAr = String(days).replace(/[0-9]/g, (d) => "٠١٢٣٤٥٦٧٨٩"[Number(d)]);
-    const reason = "اتفك الحجز تلقائيًا: الطلب اتوافق عليه من " + daysAr + " يوم ولسه ما اتدفعش.";
-    const upd = await env.DB.prepare(
-      "UPDATE withdrawals SET status='failed', decided_at=?, fail_reason=? WHERE id=? AND status='approved'"
-    ).bind(now, reason, w.id).run();
-    if (!upd || !upd.meta || !upd.meta.changes) continue;
-    await env.DB.prepare("INSERT INTO withdrawal_reviews(withdrawal_id,action,note,actor,created_at) VALUES(?,?,?,?,?)")
-      .bind(w.id, "released", "auto: " + days + "d after approval", "system", now).run();
-    await logEvent(env, w.user_id, "withdraw_released", { id: w.id, ref: w.public_ref || null, amount: w.amount, days });
-    await notify(env, w.user_id, {
-      kind: "withdraw",
-      title: "طلب سحبك اتفك حجزه",
-      body: `الطلب ${w.public_ref || w.id} كان متوافق عليه من ${String(days).replace(/[0-9]/g, (d) => "٠١٢٣٤٥٦٧٨٩"[Number(d)])} يوم ولسه ما اتدفعش، ففكّينا الحجز ورصيدك رجع متاح. تقدر تطلبه تاني.`,
-      href: "/withdraw",
-    });
-    released++;
+    // One bad row must not take the rest with it, and must not vanish either. The UPDATE below is
+    // what lifts the hold, so by the time anything else can throw the money is already available -
+    // which means a silent skip would leave a release nobody was told about. Every skip writes a
+    // row to `events`, because that is the only place anyone would ever learn it happened.
+    try {
+      const daysAr = String(days).replace(/[0-9]/g, (d) => "٠١٢٣٤٥٦٧٨٩"[Number(d)]);
+      const reason = "اتفك الحجز تلقائيًا: الطلب اتوافق عليه من " + daysAr + " يوم ولسه ما اتدفعش.";
+      const upd = await env.DB.prepare(
+        "UPDATE withdrawals SET status='failed', decided_at=?, fail_reason=? WHERE id=? AND status='approved'"
+      ).bind(now, reason, w.id).run();
+      if (!upd || !upd.meta || !upd.meta.changes) continue;
+      await env.DB.prepare("INSERT INTO withdrawal_reviews(withdrawal_id,action,note,actor,created_at) VALUES(?,?,?,?,?)")
+        .bind(w.id, "released", "auto: " + days + "d after approval", "system", now).run();
+      await logEvent(env, w.user_id, "withdraw_released", { id: w.id, ref: w.public_ref || null, amount: w.amount, days });
+      await notify(env, w.user_id, {
+        kind: "withdraw",
+        title: "طلب سحبك اتفك حجزه",
+        body: `الطلب ${w.public_ref || w.id} كان متوافق عليه من ${daysAr} يوم ولسه ما اتدفعش، ففكّينا الحجز ورصيدك رجع متاح. تقدر تطلبه تاني.`,
+        href: "/withdraw",
+      });
+      released++;
+    } catch (err) {
+      failed++;
+      let status = "unknown";
+      try {
+        const again = await env.DB.prepare("SELECT status FROM withdrawals WHERE id=?").bind(w.id).first();
+        status = (again && again.status) || "missing";
+      } catch (_) { /* the row itself is unreadable; the event below still says so */ }
+      try {
+        await logEvent(env, w.user_id, "withdraw_release_row_failed", {
+          id: w.id,
+          ref: w.public_ref || null,
+          amount: w.amount,
+          status,
+          error: String((err && err.message) || err).slice(0, 300),
+        });
+      } catch (_) { /* logging must never turn one failed row into a failed sweep */ }
+    }
   }
-  if (released) await logEvent(env, null, "withdraw_release_sweep", { released, days });
+  // Record the run, whether or not it released anything: the point is that the next hour of page
+  // loads writes nothing at all.
+  await env.DB.prepare(
+    "INSERT INTO meta(key,value) VALUES('last_release_run',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value"
+  ).bind(String(nowMs)).run();
+  if (released || failed) await logEvent(env, null, "withdraw_release_sweep", { released, failed, days });
   return released;
 }
 
@@ -2094,9 +2136,9 @@ async function handleAdmin(env, request, url) {
   const token = request.headers.get("X-Admin-Token") || cookieToken || qsToken;
   if (!env.ADMIN_TOKEN || token !== env.ADMIN_TOKEN) return html(shell("لوحة الإدارة", `<div class="card">مش مسموح.</div>`, "", "ar", { analytics: false }), 403);
   if (qsToken) return new Response(null, { status: 303, headers: { Location: "/admin", "Set-Cookie": `mk_admin=${encodeURIComponent(qsToken)}; Path=/admin; HttpOnly; Secure; SameSite=Strict; Max-Age=43200` } });
-  await releaseStaleApprovals(env);
-
+  // The schema first: the sweep reads the `meta` marker, and a fresh database has no table yet.
   await ensureSchema(env.DB);
+  await releaseStaleApprovals(env);
 
   if (request.method === "POST") {
     const form = await request.formData();
