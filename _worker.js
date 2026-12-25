@@ -1873,8 +1873,47 @@ async function reviewReasonsFor(env, user, stats, { amount, walletNorm }) {
 /** A stable, human-quotable reference. The user reads it back to us; we never ask for the row id. */
 const publicRef = (id) => `MK-${String(id).padStart(6, "0")}`;
 
+// A payout approved and then never paid holds the user's money open forever: `available` is
+// `balance - open`, so an `approved` row that nobody finishes is money the user can see and cannot
+// touch. It is worse than a failure, because nothing says so. Any honest transfer settles in days,
+// so an approval older than RELEASE_AFTER_DAYS (7 by default) is released: the hold is lifted, the
+// decision is written down, and the user is told. No ledger row is written, because no money moved
+// at request time; what changes is the hold, and that is recorded in withdrawal_reviews + events.
+async function releaseStaleApprovals(env) {
+  const days = Number(env.RELEASE_AFTER_DAYS || 7);
+  if (!Number.isFinite(days) || days <= 0) return 0;
+  const cutoff = new Date(Date.now() - days * 86400_000).toISOString();
+  const rows = await env.DB.prepare(
+    "SELECT id,user_id,amount,public_ref,COALESCE(reviewed_at,created_at) AS since FROM withdrawals " +
+    "WHERE status='approved' AND COALESCE(reviewed_at,created_at) < ? ORDER BY id LIMIT 200"
+  ).bind(cutoff).all();
+  let released = 0;
+  for (const w of (rows && rows.results) || []) {
+    const now = nowIso();
+    const reason = "اتفك الحجز تلقائيًا: الطلب اتوافق عليه من " + days + " يوم ولسه ما اتدفعش.";
+    const upd = await env.DB.prepare(
+      "UPDATE withdrawals SET status='failed', decided_at=?, fail_reason=? WHERE id=? AND status='approved'"
+    ).bind(now, reason, w.id).run();
+    if (!upd || !upd.meta || !upd.meta.changes) continue;
+    await env.DB.prepare("INSERT INTO withdrawal_reviews(withdrawal_id,action,note,actor,created_at) VALUES(?,?,?,?,?)")
+      .bind(w.id, "released", "auto: " + days + "d after approval", "system", now).run();
+    await logEvent(env, w.user_id, "withdraw_released", { id: w.id, ref: w.public_ref || null, amount: w.amount, days });
+    await notify(env, w.user_id, {
+      kind: "withdraw",
+      title: "طلب سحبك اتفك حجزه",
+      body: `الطلب ${w.public_ref || w.id} كان متوافق عليه من ${days} يوم ولسه ما اتدفعش، ففكّينا الحجز ورصيدك رجع متاح. تقدر تطلبه تاني.`,
+      href: "/withdraw",
+    });
+    released++;
+  }
+  if (released) await logEvent(env, null, "withdraw_release_sweep", { released, days });
+  return released;
+}
+
 async function handleWithdraw(env, request, userId, lang = "ar") {
   await ensureSchema(env.DB);
+  // أي حجز مفتوح بلا نهاية بيتفك قبل أي حساب للرصيد المتاح.
+  await releaseStaleApprovals(env);
   const u = await env.DB.prepare("SELECT * FROM users WHERE id=?").bind(userId).first();
   const stats = await userStats(env, userId);
   const back = (msg) => new Response(null, { status: 303, headers: { Location: "/withdraw?err=" + encodeURIComponent(msg) } });
@@ -2053,6 +2092,7 @@ async function handleAdmin(env, request, url) {
   const token = request.headers.get("X-Admin-Token") || cookieToken || qsToken;
   if (!env.ADMIN_TOKEN || token !== env.ADMIN_TOKEN) return html(shell("لوحة الإدارة", `<div class="card">مش مسموح.</div>`, "", "ar", { analytics: false }), 403);
   if (qsToken) return new Response(null, { status: 303, headers: { Location: "/admin", "Set-Cookie": `mk_admin=${encodeURIComponent(qsToken)}; Path=/admin; HttpOnly; Secure; SameSite=Strict; Max-Age=43200` } });
+  await releaseStaleApprovals(env);
 
   await ensureSchema(env.DB);
 
