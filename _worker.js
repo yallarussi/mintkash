@@ -9,7 +9,8 @@
  *   POST /api/withdraw         → withdrawal request (gated)
  *   POST /api/cpx/postback     → CPX server-to-server reward credit
  *   GET  /admin                → manual review panel (?token=)
- *   POST /admin/decide         → approve / reject a withdrawal
+ *   POST /admin                → approve / pay / fail a withdrawal (the panel posts to /admin;
+ *                                there is no /admin/decide route, and this line used to say there was)
  *
  * Bindings: DB (D1), ASSETS
  * Vars:     PAYOUTS_CLOSED ("1" closes payouts; anything else or unset leaves them open),
