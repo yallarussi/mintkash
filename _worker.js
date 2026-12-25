@@ -762,7 +762,7 @@ const methodLabel = (m, lang) => (m === "instapay" ? L(lang, "إنستاباي",
 // { analytics: false }: /admin (the operator's own visits are not user data), and every screen that
 // takes credentials or payment details - signup, the code screens, and the withdraw form. No analytics
 // script runs on a page where someone types a code, a password or a payout number.
-const BEACON = `<script defer src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token":"cc17feb7e5a2454683400b998316a971"}'></script>`;
+const BEACON = `<script defer src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token":"93c859c2aba34ed998734e6318da3495"}'></script>`;
 const shell = (title, body, extraHead = "", lang = "ar", opts = {}) => `<!DOCTYPE html>
 <html lang="${lang}" dir="${dirOf(lang)}"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
