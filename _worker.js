@@ -1890,7 +1890,8 @@ async function releaseStaleApprovals(env) {
   let released = 0;
   for (const w of (rows && rows.results) || []) {
     const now = nowIso();
-    const reason = "اتفك الحجز تلقائيًا: الطلب اتوافق عليه من " + days + " يوم ولسه ما اتدفعش.";
+    const daysAr = String(days).replace(/[0-9]/g, (d) => "٠١٢٣٤٥٦٧٨٩"[Number(d)]);
+    const reason = "اتفك الحجز تلقائيًا: الطلب اتوافق عليه من " + daysAr + " يوم ولسه ما اتدفعش.";
     const upd = await env.DB.prepare(
       "UPDATE withdrawals SET status='failed', decided_at=?, fail_reason=? WHERE id=? AND status='approved'"
     ).bind(now, reason, w.id).run();
@@ -1901,7 +1902,7 @@ async function releaseStaleApprovals(env) {
     await notify(env, w.user_id, {
       kind: "withdraw",
       title: "طلب سحبك اتفك حجزه",
-      body: `الطلب ${w.public_ref || w.id} كان متوافق عليه من ${days} يوم ولسه ما اتدفعش، ففكّينا الحجز ورصيدك رجع متاح. تقدر تطلبه تاني.`,
+      body: `الطلب ${w.public_ref || w.id} كان متوافق عليه من ${String(days).replace(/[0-9]/g, (d) => "٠١٢٣٤٥٦٧٨٩"[Number(d)])} يوم ولسه ما اتدفعش، ففكّينا الحجز ورصيدك رجع متاح. تقدر تطلبه تاني.`,
       href: "/withdraw",
     });
     released++;
