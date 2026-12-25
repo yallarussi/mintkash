@@ -1880,10 +1880,24 @@ const publicRef = (id) => `MK-${String(id).padStart(6, "0")}`;
 // so an approval older than RELEASE_AFTER_DAYS (7 by default) is released: the hold is lifted, the
 // decision is written down, and the user is told. No ledger row is written, because no money moved
 // at request time; what changes is the hold, and that is recorded in withdrawal_reviews + events.
+//
+// It runs at most once an hour, not on every request that reaches it. One of its two call sites is a
+// page load - GET /admin - and a GET that writes is a GET that turns a refresh into a write on
+// `withdrawals`; at real volume every panel load becomes a possible write and a possible lock. The
+// marker lives in `meta`; a request inside the hour reads one primary-key row and writes nothing.
+// The sweep is idempotent (the UPDATE carries `AND status='approved'`), so the rare double run after
+// a race costs a second pass and nothing else.
+// Next step, before real volume: move the call to a Cron Trigger (`[triggers] crons = ["0 * * * *"]`)
+// and drop both call sites, so no request can trigger it at all.
+const RELEASE_MIN_GAP_MS = 3600_000;
 async function releaseStaleApprovals(env) {
   const days = Number(env.RELEASE_AFTER_DAYS || 7);
   if (!Number.isFinite(days) || days <= 0) return 0;
-  const cutoff = new Date(Date.now() - days * 86400_000).toISOString();
+  const nowMs = Date.now();
+  const marker = await env.DB.prepare("SELECT value FROM meta WHERE key='last_release_run'").first();
+  const lastRun = marker ? Number(marker.value) : 0;
+  if (Number.isFinite(lastRun) && lastRun > 0 && nowMs - lastRun < RELEASE_MIN_GAP_MS) return 0;
+  const cutoff = new Date(nowMs - days * 86400_000).toISOString();
   const rows = await env.DB.prepare(
     "SELECT id,user_id,amount,public_ref,COALESCE(reviewed_at,created_at) AS since FROM withdrawals " +
     "WHERE status='approved' AND COALESCE(reviewed_at,created_at) < ? ORDER BY id LIMIT 200"
@@ -1908,6 +1922,11 @@ async function releaseStaleApprovals(env) {
     });
     released++;
   }
+  // Record the run, whether or not it released anything: the point is that the next hour of page
+  // loads writes nothing at all.
+  await env.DB.prepare(
+    "INSERT INTO meta(key,value) VALUES('last_release_run',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value"
+  ).bind(String(nowMs)).run();
   if (released) await logEvent(env, null, "withdraw_release_sweep", { released, days });
   return released;
 }
@@ -2094,9 +2113,9 @@ async function handleAdmin(env, request, url) {
   const token = request.headers.get("X-Admin-Token") || cookieToken || qsToken;
   if (!env.ADMIN_TOKEN || token !== env.ADMIN_TOKEN) return html(shell("لوحة الإدارة", `<div class="card">مش مسموح.</div>`, "", "ar", { analytics: false }), 403);
   if (qsToken) return new Response(null, { status: 303, headers: { Location: "/admin", "Set-Cookie": `mk_admin=${encodeURIComponent(qsToken)}; Path=/admin; HttpOnly; Secure; SameSite=Strict; Max-Age=43200` } });
-  await releaseStaleApprovals(env);
-
+  // The schema first: the sweep reads the `meta` marker, and a fresh database has no table yet.
   await ensureSchema(env.DB);
+  await releaseStaleApprovals(env);
 
   if (request.method === "POST") {
     const form = await request.formData();
